@@ -616,7 +616,9 @@ private final class TBVideoPipeline: @unchecked Sendable {
             guard running else { return false }
             let timer = DispatchSource.makeTimerSource(queue: queue)
             timer.setEventHandler { [weak self] in self?.refreshIdleFrame() }
-            timer.schedule(deadline: .now() + .milliseconds(500), repeating: .milliseconds(500))
+            // Poll faster than the refresh interval so one late tick cannot
+            // double the gap between two refreshed frames.
+            timer.schedule(deadline: .now() + .milliseconds(250), repeating: .milliseconds(250))
             idleFrameTimer = timer
             timer.resume()
             return true
@@ -864,7 +866,6 @@ private final class TBVideoPipeline: @unchecked Sendable {
         markCaptureFrame()
         lock.lock(); _capturedFrames += 1; lock.unlock()
         guard running, !suspended, let encoder = vtEncoder else { return }
-        guard canEncodeNextFrame() else { return }
 
         let attrs: NSDictionary = [
             kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA,
@@ -882,6 +883,9 @@ private final class TBVideoPipeline: @unchecked Sendable {
             return
         }
         let pixelBuffer = unmanagedPixelBuffer.takeRetainedValue()
+        // CGDisplayStream is event-driven: keep the image for the idle refresh.
+        idleFrameRefresh.capture(pixelBuffer, now: ProcessInfo.processInfo.systemUptime)
+        guard canEncodeNextFrame() else { return }
 
         displayStreamFrameSequence += 1
         // Derive PTS from the frame's actual capture time. CGDisplayStream
@@ -1337,6 +1341,8 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
     private var senderPowerTimeout: Task<Void, Never>?
     private var allowSystemSleep: (@MainActor () -> Void)?
     private var sleepState = TBSenderSleepState()
+    private var sleepStartedUptime: TimeInterval?
+    private var displayWakePollTask: Task<Void, Never>?
     private var systemPowerObserver: TBSystemPowerObserver?
     private var wakeRecoveryTask: Task<Void, Never>?
 
@@ -2172,6 +2178,16 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
     }
 
     private func sendSenderPowerState(awake: Bool, allowSleep: (@MainActor () -> Void)? = nil) {
+        // Screen sleep and system sleep are announced within milliseconds of
+        // each other. Restarting the request would release the first one's
+        // hold on system sleep before the iMac has confirmed the display-off.
+        if senderPowerRequestID != nil, senderPowerRequestedAwake == awake {
+            if let allowSleep {
+                let previous = allowSystemSleep
+                allowSystemSleep = { previous?(); allowSleep() }
+            }
+            return
+        }
         finishSenderPowerRequest()
         guard sessionAuthenticated, activeProfile?.supportsSenderPower == true, let connection else {
             allowSleep?()
@@ -3847,6 +3863,7 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
     }
 
     private func handleSenderSleep(system: Bool, allowSleep: (@MainActor () -> Void)? = nil) {
+        if !sleepState.isSleeping { sleepStartedUptime = ProcessInfo.processInfo.systemUptime }
         sleepState.sleep(system: system, activeSession: !isCableTestConnection && (isStreaming || activeProfile != nil))
         wakeRecoveryTask?.cancel()
         wakeRecoveryTask = nil
@@ -3862,7 +3879,7 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
         sendSenderPowerState(awake: false, allowSleep: allowSleep)
     }
 
-    /// False only when every online display reports asleep, as in a dark wake.
+    /// False when every online display reports asleep.
     private static func anyDisplayAwake() -> Bool {
         var count: UInt32 = 0
         guard CGGetOnlineDisplayList(0, nil, &count) == .success, count > 0 else { return true }
@@ -3871,16 +3888,30 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
         return displays.prefix(Int(count)).contains { CGDisplayIsAsleep($0) == 0 }
     }
 
+    /// A background (dark) wake powers the system on without lighting any
+    /// panel. A virtual display may not report itself asleep, so a headless
+    /// Sender also needs evidence that somebody woke it: keyboard or mouse
+    /// input newer than the sleep. `screensDidWakeNotification` remains the
+    /// authoritative signal and bypasses this check.
+    private func displaysLitForUser() -> Bool {
+        guard Self.anyDisplayAwake() else { return false }
+        guard let sleepStartedUptime, let anyInput = CGEventType(rawValue: ~0) else { return true }
+        let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyInput)
+        return TBSenderSleepState.userActiveSinceSleep(
+            hidIdle: idle, sinceSleep: ProcessInfo.processInfo.systemUptime - sleepStartedUptime)
+    }
+
     private func handleSenderWake(system: Bool) {
-        let displaysAwake = !system || Self.anyDisplayAwake()
+        let displaysAwake = !system || displaysLitForUser()
         if system && !displaysAwake {
-            // The screen notification may already have passed; look again
-            // before concluding that this was only a background wake.
-            Task { @MainActor [weak self] in
-                for delay in [1.0, 2.0, 4.0] {
-                    try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            // The screen notification may already have passed, or never come:
+            // keep looking until the session resumes or the system sleeps again.
+            displayWakePollTask?.cancel()
+            displayWakePollTask = Task { @MainActor [weak self] in
+                while true {
+                    do { try await Task.sleep(nanoseconds: 1_000_000_000) } catch { return }
                     guard let self, self.sleepState.screensSleeping, !self.sleepState.systemSleeping else { return }
-                    if Self.anyDisplayAwake() { self.handleSenderWake(system: false); return }
+                    if self.displaysLitForUser() { self.handleSenderWake(system: false); return }
                 }
             }
         }

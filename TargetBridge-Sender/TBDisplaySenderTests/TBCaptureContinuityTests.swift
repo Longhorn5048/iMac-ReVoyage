@@ -132,8 +132,31 @@ final class TBCaptureContinuityTests: XCTestCase {
         XCTAssertNil(refresh.refresh(now: 11.8))
         XCTAssertNil(refresh.refresh(now: 50))
         refresh.capture("resumed", now: 51)
-        XCTAssertNil(refresh.refresh(now: 52), "Live capture must not be replayed without a new idle confirmation")
-        XCTAssertEqual(refresh.idle(now: 52), "resumed")
+        XCTAssertNil(refresh.refresh(now: 51.4))
+        XCTAssertEqual(refresh.refresh(now: 51.5), "resumed", "Capture that goes quiet without idle events is still refreshed")
+        XCTAssertFalse(refresh.isIdle)
+    }
+
+    func testQuietCaptureWithoutIdleEventsStaysInsideReceiverVideoTimeout() {
+        var refresh = TBIdleFrameRefresh<Int>()
+        refresh.capture(7, now: 0)
+        var lastPresentedAt = 0.0
+        for tick in 1...120 { // the pipeline polls every 250 ms
+            let now = Double(tick) * 0.25 + 0.01
+            if refresh.refresh(now: now) != nil {
+                XCTAssertLessThan(now - lastPresentedAt, 1, "Refresh gaps must stay well below the Receiver's 1.5 s limit")
+                lastPresentedAt = now
+            }
+        }
+        XCTAssertLessThan(30 - lastPresentedAt, 1)
+    }
+
+    func testOnlyInputNewerThanSleepCountsAsUserWake() {
+        XCTAssertFalse(TBSenderSleepState.userActiveSinceSleep(hidIdle: 600, sinceSleep: 5), "Idle sleep followed by a dark wake")
+        XCTAssertFalse(TBSenderSleepState.userActiveSinceSleep(hidIdle: 5, sinceSleep: 5))
+        XCTAssertTrue(TBSenderSleepState.userActiveSinceSleep(hidIdle: 0.4, sinceSleep: 5), "A key press woke the Mac")
+        XCTAssertFalse(TBSenderSleepState.userActiveSinceSleep(hidIdle: .nan, sinceSleep: 5))
+        XCTAssertFalse(TBSenderSleepState.userActiveSinceSleep(hidIdle: -1, sinceSleep: 5))
     }
 
     func testFailedPreflightDoesNotOverrideSuccessfulScreenCaptureKitAccess() {
