@@ -27,6 +27,12 @@ struct TBSenderSleepState {
         return wasSleeping && !isSleeping
     }
 
+    /// HID idle time keeps counting from the last real input, so input that
+    /// is newer than the sleep can only come from the person waking the Mac.
+    static func userActiveSinceSleep(hidIdle: TimeInterval, sinceSleep: TimeInterval) -> Bool {
+        hidIdle.isFinite && sinceSleep.isFinite && hidIdle >= 0 && hidIdle < sinceSleep
+    }
+
     mutating func resumed() { needsResume = false }
     mutating func cancelResume() { needsResume = false }
 }
