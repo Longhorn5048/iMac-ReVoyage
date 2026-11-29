@@ -94,6 +94,7 @@ struct app {
     uint64_t last_brightness_poll_ms;
     uint64_t last_video_frame_ms; /* rescue takes over when frames stop */
     uint64_t last_display_state_notify_ms;
+    uint64_t last_display_state_notify_frame_ms;
     int      last_display_state_notify_active;
     int      display_state_notify_sent;
     int      close_requested;
@@ -223,9 +224,13 @@ static void tb_receiver_publish_display_state(struct app *a, uint64_t now) {
     const int active = !a->manual_rescue && a->session_authenticated && a->have_video_frame && now >= a->last_video_frame_ms &&
                        now - a->last_video_frame_ms < 2000;
     const int signal = !active ? 0 : a->display_health.rescue_locked ? 2 : 1;
-    if (a->display_state_notify_sent &&
-        signal == a->last_display_state_notify_active &&
-        now - a->last_display_state_notify_ms < 1000) return;
+    /* A static desktop is refreshed at only ~2 fps. Rescue ages the frame time
+     * it was last told about, so report each new frame promptly; otherwise an
+     * unchanged picture looks like signal loss between two 1 Hz reports. */
+    const uint64_t since_notify = now - a->last_display_state_notify_ms;
+    if (a->display_state_notify_sent && signal == a->last_display_state_notify_active &&
+        (since_notify < 250 ||
+         (since_notify < 1000 && a->last_video_frame_ms == a->last_display_state_notify_frame_ms))) return;
 
     int64_t frame_ms = (int64_t)a->last_video_frame_ms;
     CFNumberRef frame = CFNumberCreate(NULL, kCFNumberSInt64Type, &frame_ms);
@@ -259,6 +264,7 @@ static void tb_receiver_publish_display_state(struct app *a, uint64_t now) {
     a->display_state_notify_sent = 1;
     a->last_display_state_notify_active = signal;
     a->last_display_state_notify_ms = now;
+    a->last_display_state_notify_frame_ms = a->last_video_frame_ms;
 }
 
 static void tb_receiver_release_display_assertion(struct app *a) {
