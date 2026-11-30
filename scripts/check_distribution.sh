@@ -5,6 +5,8 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 TargetBridge-Shared/scripts/check_localizations.sh
 python3 scripts/tests/test_package_manifest.py
+# Needs build/TargetBridge.app from the distribution build.
+[[ ! -d build/TargetBridge.app ]] || python3 scripts/tests/test_sender_installer.py
 RescueReceiver/tests/run_tests.sh
 RescueReceiver/tests/run_device_tests.sh
 RescueReceiver/tests/run_power_tests.sh
