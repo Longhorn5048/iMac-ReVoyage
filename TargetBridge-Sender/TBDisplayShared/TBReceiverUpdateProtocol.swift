@@ -13,14 +13,17 @@ enum TBSenderUpdateTrial {
     }
     static var heartbeatURL: URL { supportDirectory.appendingPathComponent("picture-heartbeat") }
 
-    static func notePicture(receiver: String, at url: URL = heartbeatURL) {
+    /// File content: "<iMac address> <1-based session number>".
+    static func notePicture(receiver: String, session: Int, at url: URL = heartbeatURL) {
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? Data(receiver.utf8).write(to: url, options: .atomic)
+        try? Data("\(receiver) \(session)".utf8).write(to: url, options: .atomic)
     }
 
     /// Unpacks the distribution ZIP and starts its Sender installer, which
     /// quits this app, installs the new one and watches the trial.
-    static func launchInstaller(package: URL) throws {
+    /// `trialTarget` ("<address> <session>") pins the trial to the iMac that was
+    /// just updated instead of whichever session wrote the heartbeat last.
+    static func launchInstaller(package: URL, trialTarget: String? = nil) throws {
         let files = FileManager.default
         let updates = supportDirectory.appendingPathComponent("Updates", isDirectory: true)
         try? files.removeItem(at: updates)
@@ -45,6 +48,11 @@ enum TBSenderUpdateTrial {
         installer.executableURL = URL(fileURLWithPath: "/bin/zsh")
         installer.arguments = [script.path]
         installer.standardInput = FileHandle.nullDevice
+        if let trialTarget {
+            var environment = ProcessInfo.processInfo.environment
+            environment["REVOYAGE_SENDER_TRIAL_TARGET"] = trialTarget
+            installer.environment = environment
+        }
         if let output = FileHandle(forWritingAtPath: log.path) {
             installer.standardOutput = output
             installer.standardError = output

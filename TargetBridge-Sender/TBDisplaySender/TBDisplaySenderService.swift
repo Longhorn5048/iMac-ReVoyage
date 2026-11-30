@@ -2538,7 +2538,8 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
             case .receiverMetrics:
                 guard let metrics = TBMonitorProtocol.decodeJSON(TBMonitorReceiverMetrics.self, from: payload), metrics.isValid else { continue }
                 if isStreaming, metrics.submitted > 0, metrics.sinceSubmitMs < 2000 {
-                    TBSenderUpdateTrial.notePicture(receiver: receiverIP)
+                    let number = (TBDisplaySenderService.shared.sessions.firstIndex { $0.id == id } ?? 0) + 1
+                    TBSenderUpdateTrial.notePicture(receiver: receiverIP, session: number)
                 }
                 if automaticQuality, isStreaming, !metrics.raw, canRestartCapture,
                    let next = qualityPolicy?.consume(metrics, preset: capturePreset, now: ProcessInfo.processInfo.systemUptime) {
