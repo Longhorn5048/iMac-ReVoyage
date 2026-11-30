@@ -41,15 +41,15 @@ class SenderInstallerTests(unittest.TestCase):
 
     def install(self, fail_rename=False, **extra):
         environment = dict(os.environ,
+            REVOYAGE_SENDER_TRIAL_SECONDS='3',
             PATH=str(self.stubs) + ':/usr/bin:/bin:/usr/sbin:/sbin',
             REVOYAGE_SENDER_APPLICATIONS_DIR=str(self.applications),
             REVOYAGE_SENDER_SUPPORT_DIR=str(self.base / 'support'),
             REVOYAGE_SENDER_TRIAL_FOREGROUND='1',
-            REVOYAGE_SENDER_TRIAL_SECONDS='3',
             REVOYAGE_SENDER_TRIAL_HOLD_SECONDS='1',
-            **extra,
             REVOYAGE_TEST_LAUNCH=str(self.launch),
             REVOYAGE_TEST_FAIL_RENAME='1' if fail_rename else '0')
+        environment.update(extra)
         return subprocess.run(['/bin/zsh', str(ROOT / 'scripts/install_sender.command'), str(self.source)],
             env=environment, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 
