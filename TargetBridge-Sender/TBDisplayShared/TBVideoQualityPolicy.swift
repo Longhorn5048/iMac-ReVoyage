@@ -20,7 +20,7 @@ struct TBVideoQualityPolicy {
     }
 
     static func codec(for preset: TBDisplayCapturePreset, receiverHEVC: Bool, senderHEVC: Bool) -> CMVideoCodecType {
-        if preset == .legacy1080p60 || preset == .compatible1080p30 { return kCMVideoCodecType_H264 }
+        if preset == .legacy1080p60 || preset == .compatible1080p30 || preset.doublesChroma { return kCMVideoCodecType_H264 }
         return receiverHEVC && senderHEVC ? kCMVideoCodecType_HEVC : kCMVideoCodecType_H264
     }
 
