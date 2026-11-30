@@ -174,7 +174,8 @@ final class TBReceiverUpdater {
                 phase = .updatingSender
                 try? await Task.sleep(for: .seconds(trial ? 5 : 0))
                 do {
-                    try await Task.detached { try TBSenderUpdateTrial.launchInstaller(package: packageURL) }.value
+                    let target = service.sessions.firstIndex { $0.receiverIP == host && $0.isStreaming }.map { "\(host) \($0 + 1)" }
+                    try await Task.detached { try TBSenderUpdateTrial.launchInstaller(package: packageURL, trialTarget: target) }.value
                 } catch {
                     errorCode = "sender_update_failed"; phase = .failed
                 }

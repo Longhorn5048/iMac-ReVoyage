@@ -62,7 +62,7 @@ class SenderInstallerTests(unittest.TestCase):
         self.assertEqual(self.launch.read_text().splitlines(), ['-n', str(self.destination)])
         self.assertTrue((self.applications / '.ReVoyage-Sender-previous.app.backup/old-version').exists())
 
-    def heartbeat(self, address='169.254.10.2'):
+    def heartbeat(self, address='169.254.10.2 2'):
         support = self.base / 'support'
         support.mkdir(exist_ok=True)
         (support / 'picture-heartbeat').write_text(address)
@@ -83,7 +83,7 @@ class SenderInstallerTests(unittest.TestCase):
         self.assertTrue((self.destination / 'old-version').exists())
         self.assertFalse((self.applications / '.ReVoyage-Sender-previous.app.backup').exists())
         self.assertEqual(self.launch.read_text().splitlines(),
-                         ['-n', str(self.destination), '--args', '--connect', '--receiver', '169.254.10.2'])
+                         ['-n', str(self.destination), '--args', '--connect', '--receiver', '169.254.10.2', '--session', '2'])
         self.assertIn('恢复', (self.base / 'support/iMac ReVoyage Sender-update.log').read_text())
 
     def testTrialKeepsNewSenderOnceTheIMacShowsAPicture(self):
@@ -100,6 +100,20 @@ class SenderInstallerTests(unittest.TestCase):
         self.assertTrue((self.applications / '.ReVoyage-Sender-previous.app.backup/old-version').exists())
         self.assertEqual(self.launch.read_text().splitlines(),
                          ['-n', str(self.destination), '--args', '--connect', '--receiver', 'auto'])
+
+    def testPictureOnAnotherIMacDoesNotPassTheTrial(self):
+        self.heartbeat('169.254.10.9 1')
+        toucher = subprocess.Popen(['/bin/sh', '-c', 'while :; do sleep 0.5; touch "$0"; done',
+                                    str(self.base / 'support/picture-heartbeat')])
+        try:
+            result = self.install(REVOYAGE_SENDER_TRIAL_TARGET='169.254.10.2 2')
+        finally:
+            toucher.kill()
+            toucher.wait()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertTrue((self.destination / 'old-version').exists())
+        self.assertEqual(self.launch.read_text().splitlines(),
+                         ['-n', str(self.destination), '--args', '--connect', '--receiver', '169.254.10.2', '--session', '2'])
 
     def testInvalidSignatureLeavesOldAppInPlaceAndDoesNotLaunch(self):
         info = self.source / 'Contents/Info.plist'

@@ -17,12 +17,19 @@ TRIAL_LOG="${REVOYAGE_SENDER_SUPPORT_DIR:-$HOME/Library/Logs}/iMac ReVoyage Send
 TRIAL_SECONDS="${REVOYAGE_SENDER_TRIAL_SECONDS:-180}"
 TRIAL_HOLD_SECONDS="${REVOYAGE_SENDER_TRIAL_HOLD_SECONDS:-20}"
 heartbeat_time() { /usr/bin/stat -f %m "$HEARTBEAT" 2>/dev/null || echo 0; }
+# Heartbeat content: "<iMac address> <session number>".
+heartbeat_target() { /usr/bin/head -c 80 "$HEARTBEAT" 2>/dev/null | /usr/bin/tr -d '\r\n' || true; }
 TRIAL=0
-RECEIVER=""
+RECEIVER=auto
+SESSION=""
 if [[ "${REVOYAGE_SENDER_TRIAL:-1}" != 0 && -d "$DEST" ]] && (( $(/bin/date +%s) - $(heartbeat_time) <= 15 )); then
     TRIAL=1
-    RECEIVER="$(/usr/bin/head -c 64 "$HEARTBEAT" 2>/dev/null | /usr/bin/tr -d '\r\n' || true)"
-    [[ "$RECEIVER" =~ '^[0-9A-Za-z.:-]+$' ]] || RECEIVER=auto
+    # The Sender's own update button names the iMac it has just updated.
+    TARGET="${REVOYAGE_SENDER_TRIAL_TARGET:-$(heartbeat_target)}"
+    if [[ "$TARGET" =~ '^([0-9A-Za-z.:-]+) ([1-9][0-9]?)$' ]]; then
+        RECEIVER="${match[1]}"
+        SESSION="${match[2]}"
+    fi
 fi
 
 fail() { echo "$1"; read -r '?按回车退出。' || true; exit 1; }
@@ -56,7 +63,9 @@ stop_sender() {
 }
 
 launch_sender() {
-    if [[ "$TRIAL" == 1 ]]; then open -n "$DEST" --args --connect --receiver "$RECEIVER"
+    if [[ "$TRIAL" == 1 && -n "$SESSION" ]]; then
+        open -n "$DEST" --args --connect --receiver "$RECEIVER" --session "$SESSION"
+    elif [[ "$TRIAL" == 1 ]]; then open -n "$DEST" --args --connect --receiver "$RECEIVER"
     else open -n "$DEST"
     fi
 }
@@ -69,7 +78,9 @@ watch_trial() {
     while true; do
         sleep 1
         now="$(/bin/date +%s)"
-        if (( $(heartbeat_time) >= start + TRIAL_HOLD_SECONDS )); then
+        # With several iMacs, only the picture on the one being verified counts.
+        if (( $(heartbeat_time) >= start + TRIAL_HOLD_SECONDS )) &&
+           [[ -z "$SESSION" || "$(heartbeat_target)" == "$RECEIVER "* ]]; then
             echo "$(/bin/date) iMac 已显示画面，保留 Sender $VERSION。"
             return 0
         fi
