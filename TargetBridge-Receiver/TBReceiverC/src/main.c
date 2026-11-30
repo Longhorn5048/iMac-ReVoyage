@@ -1379,6 +1379,7 @@ static void on_frame(const uint8_t *y, int y_stride,
                      const uint8_t *uv, int uv_stride,
                      int w, int h, void *ud) {
     struct app *a = (struct app *)ud;
+    tb_disp_set_full_range(a->disp, tb_dec_frame_full_range(a->dec));
     if (tb_disp_render_nv12(a->disp, y, y_stride, uv, uv_stride, w, h) < 0) return;
     a->batch_frame_width = w; a->batch_frame_height = h;
     a->batch_frame_packet_ns = a->current_video_packet_ns;
@@ -1408,6 +1409,7 @@ static void handle_raw_frame(struct app *a, const uint8_t *p, size_t len) {
     const uint8_t *y  = p + 17;
     const uint8_t *uv = y + y_size;
 
+    tb_disp_set_full_range(a->disp, 0);
     if (tb_disp_render_nv12(a->disp, y, (int)ys, uv, (int)us, (int)w, (int)h) < 0) return;
     a->batch_frame_width = (int)w; a->batch_frame_height = (int)h;
     a->batch_frame_packet_ns = a->current_video_packet_ns;
@@ -2394,7 +2396,7 @@ static void send_receiver_info(struct app *a) {
         "\"hiDPI\":%s,\"captureWidth\":%u,\"captureHeight\":%u,"
         "\"widthMillimeters\":%.3f,\"heightMillimeters\":%.3f,\"displayIdentity\":\"%s\","
         "\"nativeModeKnown\":%s,\"supportsBrightness\":%s,\"supportsBrightnessState\":true,\"supportsAutomaticBrightnessControl\":false,"
-        "\"supportsHEVCDecode\":%s,\"supportsRawNV12\":true,\"supportsDisplayPower\":true,\"supportsSenderPower\":true,\"inputMonitoringTrusted\":%s,\"accessibilityTrusted\":%s}",
+        "\"supportsHEVCDecode\":%s,\"supportsRawNV12\":true,\"supportsFullRangeVideo\":true,\"supportsDisplayPower\":true,\"supportsSenderPower\":true,\"inputMonitoringTrusted\":%s,\"accessibilityTrusted\":%s}",
         escaped_name,
         panel_w,
         panel_h,

@@ -69,6 +69,8 @@ final class TBSenderAutomationParsingTests: XCTestCase {
         XCTAssertEqual(TBSenderAutomation.parsePreset("1800p"), .smooth1800p60)
         XCTAssertEqual(TBSenderAutomation.parsePreset("4k"), .crisp2160p60)
         XCTAssertEqual(TBSenderAutomation.parsePreset("crisp"), .crisp2160p60)
+        XCTAssertEqual(TBSenderAutomation.parsePreset("fullcolor"), .fullChroma1080p60)
+        XCTAssertEqual(TBSenderAutomation.parsePreset("fullcolor30"), .fullChroma1080p30)
         XCTAssertEqual(TBSenderAutomation.parsePreset("5k60"), .native5k60Experimental)
         XCTAssertEqual(TBSenderAutomation.parsePreset("native5k60"), .native5k60Experimental)
         XCTAssertEqual(TBSenderAutomation.parsePreset("5k"), .native5k)

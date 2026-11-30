@@ -63,7 +63,10 @@ clean:
 # Unit tests for the packet parser. net.c is pure POSIX, so this needs no
 # ffmpeg/SDL/pkgconf — it runs anywhere, including CI, with no hardware.
 TEST_CFLAGS = -O2 -g -Wall -Wextra -Wno-unused-parameter -std=c11
-TEST_BIN = test_net_parser test_audio_ring test_session_auth test_control_send test_receiver_identity test_input_permissions test_receiver_debug
+TEST_BIN = test_net_parser test_audio_ring test_session_auth test_control_send test_receiver_identity test_input_permissions test_receiver_debug test_chroma_doubling
+
+test_chroma_doubling: tests/test_chroma_doubling.c ../../TargetBridge-Shared/ChromaDoubling.h
+	$(CC) $(TEST_CFLAGS) tests/test_chroma_doubling.c -o $@ -lm
 
 test_receiver_debug: tests/test_receiver_debug.c src/stream_stats.h ../../TargetBridge-Shared/ReceiverDebug.h
 	$(CC) $(TEST_CFLAGS) -Isrc tests/test_receiver_debug.c -o $@
@@ -107,6 +110,7 @@ test: $(TEST_BIN)
 	./test_receiver_identity
 	./test_input_permissions
 	./test_receiver_debug
+	./test_chroma_doubling
 
 .PHONY: all clean test test-decoder test-session-gate
 
