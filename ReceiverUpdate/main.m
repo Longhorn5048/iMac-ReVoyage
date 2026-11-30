@@ -48,6 +48,10 @@ static void RVSetState(NSString *phase, NSString *error, double progress) {
 static NSDictionary *RVSnapshot(void) {
     [RVLock lock]; NSMutableDictionary *state = [RVState mutableCopy]; [RVLock unlock];
     state[@"protocol"] = @1;
+    /* The installer holds its transaction open while it waits for the new
+     * version to show a picture; Sender reconnects when it sees this phase. */
+    if ([state[@"phase"] isEqual:@"installing"] &&
+        [[NSFileManager defaultManager] fileExistsAtPath:[RVRoot() stringByAppendingPathComponent:@"verifying"]]) state[@"phase"] = @"verifying";
     NSString *app = [RVHome stringByAppendingPathComponent:@"Applications/iMac ReVoyage/iMac ReVoyage Receiver.app"];
     NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile:[app stringByAppendingPathComponent:@"Contents/Info.plist"]];
     state[@"receiverBuild"] = info[@"CFBundleVersion"] ?: @"";
@@ -221,7 +225,7 @@ static BOOL RVWiredSocket(int fd) {
     freeifaddrs(interfaces); if (preferences) CFRelease(preferences); return wired;
 }
 
-static void RVApply(NSString *work, NSString *archive) {
+static void RVApply(NSString *work, NSString *archive, BOOL trial) {
     @autoreleasepool {
         NSString *error = @"invalid_archive", *receiver = [work stringByAppendingPathComponent:@"Receiver"];
         RVSetState(@"validating", nil, 1);
@@ -238,7 +242,11 @@ static void RVApply(NSString *work, NSString *archive) {
                     NSString *logs = [RVHome stringByAppendingPathComponent:@"Library/Logs/iMac ReVoyage"];
                     [[NSFileManager defaultManager] createDirectoryAtPath:logs withIntermediateDirectories:YES attributes:nil error:nil];
                     NSArray *args = RVFixture ? @[installer, @"--test-root", RVHome] : @[installer, @"--remote-update"];
-                    success = RVTask(@"/bin/zsh", args, [logs stringByAppendingPathComponent:@"updater-install.log"]) == 0;
+                    if (trial) args = [args arrayByAddingObject:@"--trial"];
+                    int status = RVTask(@"/bin/zsh", args, [logs stringByAppendingPathComponent:@"updater-install.log"]);
+                    success = status == 0;
+                    /* 75: installed and started, but showed no picture; the previous version is back. */
+                    if (status == 75) error = @"no_picture";
                 }
             }
         }
@@ -319,7 +327,7 @@ static void RVClient(int fd) {
             [RVLock lock]; RVBusy = NO; [RVLock unlock]; RVReply(fd, 400, @{@"error":@"transfer_failed"}); close(fd); return;
         }
         RVSetState(@"validating", nil, 1); RVReply(fd, 202, @{@"requestID":request}); close(fd);
-        RVApply(work, archive);
+        RVApply(work, archive, [fields[@"x-revoyage-trial"] isEqual:@"1"]);
     }
 }
 
@@ -363,6 +371,7 @@ int main(int argc, char **argv) { @autoreleasepool {
             [NSFileManager.defaultManager removeItemAtPath:[RVRoot() stringByAppendingPathComponent:entry] error:nil];
         }
     }
+    [NSFileManager.defaultManager removeItemAtPath:[RVRoot() stringByAppendingPathComponent:@"verifying"] error:nil];
     socklen_t length = sizeof(address); getsockname(listener, (struct sockaddr *)&address, &length);
     printf("Updater listening %u\n", ntohs(address.sin_port)); fflush(stdout);
     dispatch_semaphore_t clients = dispatch_semaphore_create(8);

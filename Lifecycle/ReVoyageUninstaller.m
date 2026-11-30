@@ -98,6 +98,13 @@ static NSArray *plan(NSString *home, BOOL sender, NSString *currentApp, BOOL tes
             }
         }
     }
+    if (!sender) {
+        /* The version kept by the Receiver installer for "restore previous". */
+        for (NSString *name in names) {
+            add(entries, home, [@"Applications/iMac ReVoyage/.previous" stringByAppendingPathComponent:name], @"app");
+        }
+        add(entries, home, @"Applications/iMac ReVoyage/.previous", @"empty");
+    }
     add(entries, home, @"Applications/iMac ReVoyage", @"empty");
     return entries;
 }

@@ -18,13 +18,14 @@ private final class TBReceiverUpdateRequest: @unchecked Sendable {
     private var finished = false
 
     init(host: String, localIP: String?, package: TBReceiverUpdateProtocol.Package? = nil,
-         requestID: UUID = UUID(), progress: @escaping @Sendable (Double) -> Void = { _ in }) throws {
+         requestID: UUID = UUID(), trial: Bool = false,
+         progress: @escaping @Sendable (Double) -> Void = { _ in }) throws {
         guard TBReceiverPairingCredential.normalizedHost(host) != nil,
               !host.contains("\r"), !host.contains("\n") else { throw TBReceiverUpdateProtocol.Failure.unavailable }
         let (dialHost, parameters) = try TBWiredConnection.dial(host: host, localIP: localIP)
         connection = NWConnection(host: dialHost, port: NWEndpoint.Port(rawValue: TBReceiverUpdateProtocol.port)!, using: parameters)
         self.package = package; self.progress = progress
-        header = package?.header(host: host, requestID: requestID)
+        header = package?.header(host: host, requestID: requestID, trial: trial)
             ?? Data("GET /status HTTP/1.1\r\nHost: \(host)\r\nConnection: close\r\n\r\n".utf8)
     }
 
@@ -100,28 +101,39 @@ private final class TBReceiverUpdateRequest: @unchecked Sendable {
 
 @MainActor @Observable
 final class TBReceiverUpdater {
-    enum Phase: String { case idle, preparing, checking, uploading, installing, completed, failed }
+    enum Phase: String {
+        case idle, preparing, checking, uploading, installing, verifying, completed, failed
+        case updatingSender = "updating_sender"
+    }
     private(set) var phase = Phase.idle
     private(set) var progress = 0.0
     private(set) var errorCode = ""
     private(set) var receiverBuild = ""
     private(set) var host = ""
-    var isBusy: Bool { [.preparing, .checking, .uploading, .installing].contains(phase) }
+    var isBusy: Bool { [.preparing, .checking, .uploading, .installing, .verifying, .updatingSender].contains(phase) }
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var shouldResume = true
 
     func cancelAutomaticResume() { shouldResume = false }
 
-    func update(packageURL: URL, host: String, localIP: String?, service: TBDisplaySenderService) {
+    /// `alsoSender`: once the iMac has kept the new version, install the
+    /// Sender from the same package too.
+    func update(packageURL: URL, host: String, localIP: String?, service: TBDisplaySenderService, alsoSender: Bool = false) {
         guard !isBusy else { return }
         self.host = host; phase = .preparing; errorCode = ""; progress = 0; shouldResume = true
         task = Task {
             var resumeSessions: [TBDisplaySenderSession] = []
-            defer {
-                task = nil
+            var resumed = false
+            func resume() {
+                guard !resumed else { return }
+                resumed = true
                 for session in resumeSessions where shouldResume && service.sessions.contains(where: { $0.id == session.id }) && session.receiverIP == host {
                     session.connect()
                 }
+            }
+            defer {
+                task = nil
+                resume()
             }
             do {
                 let package = try await Task.detached { try TBReceiverUpdateProtocol.Package.prepare(packageURL) }.value
@@ -131,10 +143,12 @@ final class TBReceiverUpdater {
                 guard ["idle", "completed", "failed"].contains(status.phase) else { errorCode = "busy"; phase = .failed; return }
                 // Save the existing arrangement before the update restarts apps.
                 resumeSessions = service.sessions.filter { $0.receiverIP == host && ($0.isConnected || $0.isStreaming) }
+                // The iMac holds the new version on trial until this picture is back.
+                let trial = resumeSessions.contains { $0.isStreaming }
                 resumeSessions.forEach { $0.stop() }
                 phase = .uploading
                 let requestID = UUID()
-                let response = try await TBReceiverUpdateRequest(host: host, localIP: localIP, package: package, requestID: requestID) { [weak self] fraction in
+                let response = try await TBReceiverUpdateRequest(host: host, localIP: localIP, package: package, requestID: requestID, trial: trial) { [weak self] fraction in
                     Task { @MainActor [weak self] in
                         guard let self, self.phase == .uploading else { return }; self.progress = fraction
                     }
@@ -144,7 +158,17 @@ final class TBReceiverUpdater {
                     errorCode = object?["error"] ?? "transfer_failed"; phase = .failed; return
                 }
                 phase = .installing; progress = 1
-                try await poll(requestID: requestID.uuidString, host: host, localIP: localIP)
+                try await poll(requestID: requestID.uuidString, host: host, localIP: localIP, onVerifying: resume)
+                guard phase == .completed, alsoSender else { return }
+                // Let the stream settle so the Sender installer sees a picture and runs its own trial.
+                resume()
+                phase = .updatingSender
+                try? await Task.sleep(for: .seconds(trial ? 5 : 0))
+                do {
+                    try await Task.detached { try TBSenderUpdateTrial.launchInstaller(package: packageURL) }.value
+                } catch {
+                    errorCode = "sender_update_failed"; phase = .failed
+                }
             } catch {
                 let failedPhase = phase
                 phase = .failed
@@ -168,12 +192,18 @@ final class TBReceiverUpdater {
         }
         return status
     }
-    private func poll(requestID: String, host: String, localIP: String?) async throws {
-        let deadline = ProcessInfo.processInfo.systemUptime + 180
+    private func poll(requestID: String, host: String, localIP: String?, onVerifying: () -> Void = {}) async throws {
+        var deadline = ProcessInfo.processInfo.systemUptime + 180
         while ProcessInfo.processInfo.systemUptime < deadline {
             try await Task.sleep(for: .seconds(1))
             guard let status = try? await fetchStatus(host: host, localIP: localIP),
                   status.matches(requestID: requestID) else { continue }
+            if status.phase == "verifying", phase != .verifying {
+                // The new version is running; it stays only if our picture returns.
+                phase = .verifying
+                deadline = ProcessInfo.processInfo.systemUptime + 240
+                onVerifying()
+            }
             if status.phase == "completed" {
                 // Keep the update controls disabled while the listener settles.
                 try? await Task.sleep(for: .seconds(2))
@@ -191,7 +221,7 @@ final class TBReceiverUpdater {
             do {
                 let status = try await fetchStatus(host: host, localIP: localIP)
                 receiverBuild = status.receiverBuild ?? ""
-                if ["receiving", "validating", "installing"].contains(status.phase), let request = status.requestID {
+                if ["receiving", "validating", "installing", "verifying"].contains(status.phase), let request = status.requestID {
                     phase = .installing; try await poll(requestID: request, host: host, localIP: localIP)
                 } else if status.phase == "failed" { phase = .failed; errorCode = status.error }
                 else { phase = status.phase == "completed" ? .completed : .idle }

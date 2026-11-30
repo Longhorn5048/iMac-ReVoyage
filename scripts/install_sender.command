@@ -7,6 +7,23 @@ APPLICATIONS_DIR="${REVOYAGE_SENDER_APPLICATIONS_DIR:-$HOME/Applications}"
 DEST="$APPLICATIONS_DIR/iMac ReVoyage Sender.app"
 STAGE="$APPLICATIONS_DIR/.ReVoyage-Sender-install-$$.app"
 BACKUP="$APPLICATIONS_DIR/.ReVoyage-Sender-previous.app.backup"
+# Update trial. A running Sender rewrites $HEARTBEAT (holding the iMac's
+# address) every second while the iMac reports a picture. If that was the case
+# when this update began, the new Sender reconnects by itself and must get the
+# picture back within $TRIAL_SECONDS, otherwise the previous Sender returns.
+SUPPORT_DIR="${REVOYAGE_SENDER_SUPPORT_DIR:-$HOME/Library/Application Support/TargetBridge}"
+HEARTBEAT="$SUPPORT_DIR/picture-heartbeat"
+TRIAL_LOG="${REVOYAGE_SENDER_SUPPORT_DIR:-$HOME/Library/Logs}/iMac ReVoyage Sender-update.log"
+TRIAL_SECONDS="${REVOYAGE_SENDER_TRIAL_SECONDS:-180}"
+TRIAL_HOLD_SECONDS="${REVOYAGE_SENDER_TRIAL_HOLD_SECONDS:-20}"
+heartbeat_time() { /usr/bin/stat -f %m "$HEARTBEAT" 2>/dev/null || echo 0; }
+TRIAL=0
+RECEIVER=""
+if [[ "${REVOYAGE_SENDER_TRIAL:-1}" != 0 && -d "$DEST" ]] && (( $(/bin/date +%s) - $(heartbeat_time) <= 15 )); then
+    TRIAL=1
+    RECEIVER="$(/usr/bin/head -c 64 "$HEARTBEAT" 2>/dev/null | /usr/bin/tr -d '\r\n' || true)"
+    [[ "$RECEIVER" =~ '^[0-9A-Za-z.:-]+$' ]] || RECEIVER=auto
+fi
 
 fail() { echo "$1"; read -r '?按回车退出。' || true; exit 1; }
 [[ -f "$SOURCE/Contents/Info.plist" ]] || fail '找不到安装包中的 Sender。请先完整解压，再运行安装入口。'
@@ -15,20 +32,59 @@ IDENTIFIER=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$SOURCE/Con
 VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$SOURCE/Contents/Info.plist")
 codesign --verify --deep --strict "$SOURCE" || fail '应用签名校验失败，请重新解压安装包。'
 
-echo "安装 Sender $VERSION；正在关闭旧 Sender…"
-for pid in $(pgrep -x TargetBridge 2>/dev/null || true); do
-    BIN=$(ps -p "$pid" -o comm= 2>/dev/null || true)
-    RUNNING_APP="${BIN%/Contents/MacOS/*}"
-    [[ -f "$RUNNING_APP/Contents/Info.plist" ]] || continue
-    RUNNING_ID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$RUNNING_APP/Contents/Info.plist" 2>/dev/null || true)
-    [[ "$RUNNING_ID" == com.targetbridge.sender ]] || continue
-    kill -TERM "$pid" 2>/dev/null || true
-    for attempt in {1..25}; do
-        kill -0 "$pid" 2>/dev/null || break
-        sleep 0.2
+# Stops every running Sender. With "force", one that ignores the request is killed.
+stop_sender() {
+    local pid BIN RUNNING_APP RUNNING_ID attempt
+    for pid in $(pgrep -x TargetBridge 2>/dev/null || true); do
+        BIN=$(ps -p "$pid" -o comm= 2>/dev/null || true)
+        RUNNING_APP="${BIN%/Contents/MacOS/*}"
+        [[ -f "$RUNNING_APP/Contents/Info.plist" ]] || continue
+        RUNNING_ID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$RUNNING_APP/Contents/Info.plist" 2>/dev/null || true)
+        [[ "$RUNNING_ID" == com.targetbridge.sender ]] || continue
+        kill -TERM "$pid" 2>/dev/null || true
+        for attempt in {1..25}; do
+            kill -0 "$pid" 2>/dev/null || break
+            sleep 0.2
+        done
+        if kill -0 "$pid" 2>/dev/null; then
+            [[ "${1:-}" == force ]] || return 1
+            kill -KILL "$pid" 2>/dev/null || true
+            sleep 0.5
+        fi
     done
-    if kill -0 "$pid" 2>/dev/null; then fail '旧 Sender 尚未退出，请在旧窗口按 Command+Q 后再运行安装入口。'; fi
-done
+    return 0
+}
+
+launch_sender() {
+    if [[ "$TRIAL" == 1 ]]; then open -n "$DEST" --args --connect --receiver "$RECEIVER"
+    else open -n "$DEST"
+    fi
+}
+
+# Runs after this script has finished, detached from the terminal.
+watch_trial() {
+    local start now
+    start="$(/bin/date +%s)"
+    echo "$(/bin/date) 试运行 Sender $VERSION：等待 iMac 显示画面（最多 $TRIAL_SECONDS 秒）。"
+    while true; do
+        sleep 1
+        now="$(/bin/date +%s)"
+        if (( $(heartbeat_time) >= start + TRIAL_HOLD_SECONDS )); then
+            echo "$(/bin/date) iMac 已显示画面，保留 Sender $VERSION。"
+            return 0
+        fi
+        (( now - start < TRIAL_SECONDS )) || break
+    done
+    echo "$(/bin/date) $TRIAL_SECONDS 秒内没有画面，恢复上一版 Sender。"
+    [[ -d "$BACKUP" ]] || { echo "找不到上一版 Sender。"; return 1; }
+    stop_sender force
+    rm -rf "$DEST" && mv "$BACKUP" "$DEST" || { echo "恢复失败。"; return 1; }
+    launch_sender
+    echo "$(/bin/date) 已恢复并启动上一版 Sender。"
+}
+
+echo "安装 Sender $VERSION；正在关闭旧 Sender…"
+stop_sender || fail '旧 Sender 尚未退出，请在旧窗口按 Command+Q 后再运行安装入口。'
 
 mkdir -p "$APPLICATIONS_DIR"
 trap 'if [[ -d "$STAGE" ]]; then rm -rf "$STAGE"; fi' EXIT
@@ -45,4 +101,13 @@ if ! mv "$STAGE" "$DEST"; then
 fi
 echo "已安装 Sender $VERSION：$DEST"
 echo '现在启动此安装副本；无需配对码。若 macOS 提示录屏授权，请允许这个新版。'
-open -n "$DEST"
+launch_sender
+if [[ "$TRIAL" == 1 ]]; then
+    echo "新版会自动重新连接 iMac。若 $TRIAL_SECONDS 秒内 iMac 没有画面，将自动恢复上一版 Sender。"
+    mkdir -p "$(dirname "$TRIAL_LOG")"
+    if [[ "${REVOYAGE_SENDER_TRIAL_FOREGROUND:-0}" == 1 ]]; then
+        watch_trial >> "$TRIAL_LOG" 2>&1 || true
+    else
+        ( trap '' HUP INT; watch_trial >> "$TRIAL_LOG" 2>&1 < /dev/null & ) > /dev/null 2>&1
+    fi
+fi

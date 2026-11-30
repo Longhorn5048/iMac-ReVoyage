@@ -56,6 +56,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <stdarg.h>
 #include <time.h>
 #include <unistd.h>
@@ -514,6 +515,19 @@ static void tb_receiver_ensure_settings_dir(void) {
     mkdir(path, 0755);
     snprintf(path, sizeof(path), "%s/Library/Application Support/TargetBridge Receiver", home);
     mkdir(path, 0700);
+}
+
+/* The installer's update trial reads this file's modification time to learn
+ * that the new version really shows the network picture. */
+static void tb_receiver_touch_picture_heartbeat(void) {
+    const char *home = getenv("HOME");
+    if (!home || !*home) return;
+    char path[PATH_MAX];
+    snprintf(path, sizeof(path), "%s/Library/Application Support/TargetBridge Receiver/picture-heartbeat", home);
+    int fd = open(path, O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (fd < 0) return;
+    (void)futimes(fd, NULL);
+    close(fd);
 }
 
 static void tb_receiver_load_language_preference(char *dest, size_t size) {
@@ -2842,6 +2856,8 @@ int main(int argc, char **argv) {
             a.last_fps_count   = a.frames;
             a.last_fps_tick_ms = t;
             if (df > 0) fprintf(stderr, "[main] %llu fps\n", (unsigned long long)df);
+            if (a.have_video_frame && t >= a.last_video_frame_ms && t - a.last_video_frame_ms < 2000 &&
+                !a.manual_rescue && !a.display_health.rescue_locked) tb_receiver_touch_picture_heartbeat();
         }
 
         /* Yield when idle or when a nonblocking active socket had no data,

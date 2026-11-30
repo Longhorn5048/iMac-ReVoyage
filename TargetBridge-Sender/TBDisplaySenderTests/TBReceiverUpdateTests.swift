@@ -16,6 +16,12 @@ final class TBReceiverUpdateTests: XCTestCase {
         XCTAssertTrue(header.contains("Content-Length: 3\r\n"))
         XCTAssertTrue(header.contains("X-ReVoyage-Request-ID: \(id.uuidString)\r\n"))
         XCTAssertTrue(header.hasSuffix("\r\n\r\n"))
+        XCTAssertFalse(header.contains("X-ReVoyage-Trial"))
+        let trial = String(decoding: package.header(host: "169.254.1.2", requestID: id, trial: true), as: UTF8.self)
+        XCTAssertTrue(trial.contains("\r\nX-ReVoyage-Trial: 1\r\nConnection: close\r\n\r\n"))
+        let heartbeat = root.appendingPathComponent("support/picture-heartbeat")
+        TBSenderUpdateTrial.notePicture(receiver: "169.254.1.2", at: heartbeat)
+        XCTAssertEqual(try String(contentsOf: heartbeat, encoding: .utf8), "169.254.1.2")
         let wrong = root.appendingPathComponent("update.txt")
         try Data("abc".utf8).write(to: wrong)
         XCTAssertThrowsError(try TBReceiverUpdateProtocol.Package.prepare(wrong))
@@ -66,6 +72,7 @@ final class TBReceiverUpdateTests: XCTestCase {
         XCTAssertFalse(try status("installing", 1, "invalid").isValid)
         XCTAssertFalse(try status("installing", 1.1, id).isValid)
         XCTAssertFalse(try status("unknown", 0, id).isValid)
+        XCTAssertTrue(try status("verifying", 1, id).isValid)
         XCTAssertFalse(try status("idle", 0, nil, 2).isValid)
     }
 }
