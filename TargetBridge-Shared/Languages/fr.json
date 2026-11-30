@@ -136,6 +136,8 @@
   "sender.profile.crisp": "Net",
   "sender.profile.native_5k": "5K",
   "sender.profile.native_5k_60_experimental": "5K 60 (Expérimental)",
+  "sender.profile.full_color": "Couleur complète 4:4:4",
+  "sender.profile.full_color_30": "Couleur complète 4:4:4 (30 i/s)",
   "sender.capture_display.na": "n/d",
   "sender.capture_display.scdisplay": "SCDisplay %{id}",
   "sender.capture_display.cgdisplaystream": "CGDisplayStream %{id}",

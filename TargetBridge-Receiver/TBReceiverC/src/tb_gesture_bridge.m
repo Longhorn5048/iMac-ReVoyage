@@ -84,6 +84,23 @@ int tb_window_on_active_space(void *sdl_window) {
     return on_active;
 }
 
+static void tb_layer_use_srgb(NSView *view, CGColorSpaceRef srgb) {
+    if ([view.layer isKindOfClass:NSClassFromString(@"CAMetalLayer")]) {
+        [(id)view.layer setValue:(__bridge id)srgb forKey:@"colorspace"];
+    }
+    for (NSView *child in view.subviews) tb_layer_use_srgb(child, srgb);
+}
+
+void tb_window_use_srgb(void) {
+    CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    for (NSWindow *window in [NSApp windows]) {
+        window.colorSpace = NSColorSpace.sRGBColorSpace;
+        if (srgb && window.contentView) tb_layer_use_srgb(window.contentView, srgb);
+    }
+    if (srgb) CGColorSpaceRelease(srgb);
+    fprintf(stderr, "[disp] window color space = sRGB (%lu windows)\n", (unsigned long)[NSApp windows].count);
+}
+
 static tb_gesture_space_switch_callback g_callback = NULL;
 static void *g_context = NULL;
 static id g_swipe_monitor = nil;

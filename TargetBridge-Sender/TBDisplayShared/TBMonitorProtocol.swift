@@ -74,6 +74,7 @@ struct TBMonitorDisplayProfile: Codable {
     var captureHeight: Int
     var supportsHEVCDecode: Bool?
     var supportsRawNV12: Bool?
+    var supportsFullRangeVideo: Bool?
     var inputMonitoringTrusted: Bool?
     var accessibilityTrusted: Bool?
     var supportsDisplayPower: Bool? = nil

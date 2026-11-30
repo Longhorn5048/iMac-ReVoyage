@@ -42,6 +42,7 @@ struct tb_display {
     unsigned int  shortcut_held;
     char          debug_line1[768], debug_line2[768];
     int           tex_w, tex_h;
+    int           full_range, tex_full_range;
     int           quit;
     int           preferred_fullscreen;
     int           appliance;
@@ -617,6 +618,10 @@ struct tb_display *tb_disp_create(int fullscreen, int appliance) {
     }
     SDL_SetYUVConversionMode(SDL_YUV_CONVERSION_BT709);
     SDL_RenderSetLogicalSize(d->ren, 0, 0);
+    /* The sender delivers sRGB. Tagging the window lets macOS convert it with
+     * this panel's own ColorSync profile instead of showing it unmanaged. */
+    const char *color_match = getenv("TB_RECEIVER_COLOR_MATCH");
+    if (!color_match || strcmp(color_match, "0") != 0) tb_window_use_srgb();
 
     /* report which backend SDL picked */
     SDL_RendererInfo info;
@@ -674,8 +679,14 @@ void tb_disp_destroy(struct tb_display *d) {
 }
 
 int tb_disp_ensure_texture(struct tb_display *d, int w, int h) {
-    if (d->tex && d->tex_w == w && d->tex_h == h) return 0;
+    if (d->tex && d->tex_w == w && d->tex_h == h && d->tex_full_range == d->full_range) return 0;
     if (d->tex) { SDL_DestroyTexture(d->tex); d->tex = NULL; }
+
+    /* SDL binds the YCbCr shader when the texture is created. Full-range
+     * streams use BT.601 (SDL has no full-range BT.709 shader); the sender
+     * encodes them with the matching matrix. */
+    SDL_SetYUVConversionMode(d->full_range ? SDL_YUV_CONVERSION_JPEG : SDL_YUV_CONVERSION_BT709);
+    d->tex_full_range = d->full_range;
 
     d->tex = SDL_CreateTexture(d->ren, SDL_PIXELFORMAT_NV12,
                                SDL_TEXTUREACCESS_STREAMING, w, h);
@@ -685,7 +696,7 @@ int tb_disp_ensure_texture(struct tb_display *d, int w, int h) {
     }
     d->tex_w = w;
     d->tex_h = h;
-    fprintf(stderr, "[disp] texture %dx%d NV12\n", w, h);
+    fprintf(stderr, "[disp] texture %dx%d NV12 %s\n", w, h, d->full_range ? "full-range BT.601" : "video-range BT.709");
     return 0;
 }
 
@@ -1229,6 +1240,10 @@ int tb_disp_end_frame_batch(struct tb_display *d) {
         return tb_disp_render_current(d);
     }
     return 0;
+}
+
+void tb_disp_set_full_range(struct tb_display *d, int full_range) {
+    if (d) d->full_range = full_range ? 1 : 0;
 }
 
 int tb_disp_render_nv12(struct tb_display *d,

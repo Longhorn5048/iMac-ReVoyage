@@ -243,6 +243,8 @@ enum TBSenderAutomation {
         case "1800p", "1800p60", "smooth1800": return .smooth1800p60
         case "2160p", "2160p60", "4k", "crisp": return .crisp2160p60
         case "5k60", "native5k60": return .native5k60Experimental
+        case "fullcolor", "444", "fullcolor60": return .fullChroma1080p60
+        case "fullcolor30", "44430": return .fullChroma1080p30
         case "5k", "native", "5120x2880": return .native5k
         default: return nil
         }

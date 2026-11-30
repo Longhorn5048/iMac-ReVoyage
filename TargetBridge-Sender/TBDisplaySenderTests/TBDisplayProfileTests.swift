@@ -43,18 +43,32 @@ final class TBDisplayProfileTests: XCTestCase {
         XCTAssertEqual(settings.capturePreset, .standard1440p)
         XCTAssertTrue(settings.audioEnabled)
     }
+    func testFullColorPresetsEncodeADoubledDesktop() {
+        for preset in [TBDisplayCapturePreset.fullChroma1080p60, .fullChroma1080p30] {
+            XCTAssertTrue(preset.doublesChroma)
+            XCTAssertEqual(preset.captureWidth, 1920)
+            XCTAssertEqual(preset.captureHeight, 1080)
+            XCTAssertEqual(preset.width, 3840)
+            XCTAssertEqual(preset.height, 2160)
+            XCTAssertEqual(preset.codecName, "H.264")
+        }
+        XCTAssertFalse(TBDisplayCapturePreset.legacy1080p60.doublesChroma)
+        XCTAssertEqual(TBDisplayCapturePreset.crisp2160p60.captureWidth, 3840)
+        XCTAssertEqual(TBSenderAutomation.parsePreset("fullcolor"), .fullChroma1080p60)
+    }
+
     func testRenderMatchingUsesReceiverScaleForAllPresets() {
         for preset in TBDisplayCapturePreset.allCases {
             let standard = preset.renderMatchedDisplayMode(hiDPI: false)
-            XCTAssertEqual(standard.width, preset.width)
-            XCTAssertEqual(standard.height, preset.height)
-            XCTAssertEqual(standard.backingWidth, preset.width)
-            XCTAssertEqual(standard.backingHeight, preset.height)
+            XCTAssertEqual(standard.width, preset.captureWidth)
+            XCTAssertEqual(standard.height, preset.captureHeight)
+            XCTAssertEqual(standard.backingWidth, preset.captureWidth)
+            XCTAssertEqual(standard.backingHeight, preset.captureHeight)
             let retina = preset.renderMatchedDisplayMode(hiDPI: true)
-            XCTAssertEqual(retina.width * 2, preset.width)
-            XCTAssertEqual(retina.height * 2, preset.height)
-            XCTAssertEqual(retina.backingWidth, preset.width)
-            XCTAssertEqual(retina.backingHeight, preset.height)
+            XCTAssertEqual(retina.width * 2, preset.captureWidth)
+            XCTAssertEqual(retina.height * 2, preset.captureHeight)
+            XCTAssertEqual(retina.backingWidth, preset.captureWidth)
+            XCTAssertEqual(retina.backingHeight, preset.captureHeight)
         }
     }
 
