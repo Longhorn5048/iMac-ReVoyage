@@ -35,6 +35,11 @@ int main(void) {
     armed = 5000;
     CHECK(!rv_shell_exit_press(&armed, 4000) && armed == 4000); /* Clock went backwards. */
 
+    CHECK(!rv_shell_off_should_resleep(0, 100000, 100000)); /* Panel not seen lit. */
+    CHECK(!rv_shell_off_should_resleep(1000, 10999, 100000));
+    CHECK(!rv_shell_off_should_resleep(1000, 100000, 9999)); /* Someone is using the iMac. */
+    CHECK(!rv_shell_off_should_resleep(2000, 1000, 100000));
+    CHECK(rv_shell_off_should_resleep(1000, 11000, 10000));
     CHECK(!rv_shell_no_signal_should_sleep(1000, 3600000, 3600000, 0)); /* Default: stay lit. */
     CHECK(!rv_shell_no_signal_should_sleep(0, 100000, 100000, 60000));
     CHECK(!rv_shell_no_signal_should_sleep(1000, 60999, 100000, 60000));
