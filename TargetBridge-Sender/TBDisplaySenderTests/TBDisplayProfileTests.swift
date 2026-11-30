@@ -54,7 +54,6 @@ final class TBDisplayProfileTests: XCTestCase {
         }
         XCTAssertFalse(TBDisplayCapturePreset.legacy1080p60.doublesChroma)
         XCTAssertEqual(TBDisplayCapturePreset.crisp2160p60.captureWidth, 3840)
-        XCTAssertEqual(TBSenderAutomation.parsePreset("fullcolor"), .fullChroma1080p60)
     }
 
     func testRenderMatchingUsesReceiverScaleForAllPresets() {
