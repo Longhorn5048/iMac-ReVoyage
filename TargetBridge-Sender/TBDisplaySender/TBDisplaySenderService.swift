@@ -139,6 +139,8 @@ enum TBDisplayCapturePreset: String, CaseIterable, Identifiable {
     case crisp2160p60
     case native5k
     case native5k60Experimental
+    case fullChroma1080p60
+    case fullChroma1080p30
 
     var id: String { rawValue }
 
@@ -158,6 +160,10 @@ enum TBDisplayCapturePreset: String, CaseIterable, Identifiable {
             return "5K"
         case .native5k60Experimental:
             return "5K 60 Experimental"
+        case .fullChroma1080p60:
+            return "Full Color"
+        case .fullChroma1080p30:
+            return "Full Color 30"
         }
     }
 
@@ -177,6 +183,10 @@ enum TBDisplayCapturePreset: String, CaseIterable, Identifiable {
             return "5120 × 2880 @ 48"
         case .native5k60Experimental:
             return "5120 × 2880 @ 60"
+        case .fullChroma1080p60:
+            return "1920 × 1080 @ 60 · 4:4:4"
+        case .fullChroma1080p30:
+            return "1920 × 1080 @ 30 · 4:4:4"
         }
     }
 
@@ -188,7 +198,7 @@ enum TBDisplayCapturePreset: String, CaseIterable, Identifiable {
             return 2560
         case .smooth1800p60:
             return 3200
-        case .crisp2160p60:
+        case .crisp2160p60, .fullChroma1080p60, .fullChroma1080p30:
             return 3840
         case .native5k, .native5k60Experimental:
             return 5120
@@ -203,7 +213,7 @@ enum TBDisplayCapturePreset: String, CaseIterable, Identifiable {
             return 1440
         case .smooth1800p60:
             return 1800
-        case .crisp2160p60:
+        case .crisp2160p60, .fullChroma1080p60, .fullChroma1080p30:
             return 2160
         case .native5k, .native5k60Experimental:
             return 2880
@@ -228,8 +238,19 @@ enum TBDisplayCapturePreset: String, CaseIterable, Identifiable {
             return 120_000_000
         case .native5k60Experimental:
             return 150_000_000
+        case .fullChroma1080p60:
+            return 120_000_000
+        case .fullChroma1080p30:
+            return 80_000_000
         }
     }
+
+    /// Full-color presets capture the desktop at half the encoded size and
+    /// double every pixel, so the 4:2:0 chroma plane holds one sample per
+    /// desktop pixel (see ChromaDoubling.h).
+    var doublesChroma: Bool { self == .fullChroma1080p60 || self == .fullChroma1080p30 }
+    var captureWidth: Int { doublesChroma ? width / 2 : width }
+    var captureHeight: Int { doublesChroma ? height / 2 : height }
 
     var videoProtectionMbps: Double {
         switch self {
@@ -237,7 +258,8 @@ enum TBDisplayCapturePreset: String, CaseIterable, Identifiable {
         case .standard1440p: return 80
         case .smooth1440p60: return 120
         case .smooth1800p60: return 160
-        case .crisp2160p60: return 200
+        case .crisp2160p60, .fullChroma1080p30: return 200
+        case .fullChroma1080p60: return 250
         case .native5k: return 250
         case .native5k60Experimental: return 300
         }
@@ -247,7 +269,7 @@ enum TBDisplayCapturePreset: String, CaseIterable, Identifiable {
         switch self {
         case .compatible1080p30, .legacy1080p60:
             return "H.264"
-        case .standard1440p, .smooth1440p60, .smooth1800p60:
+        case .standard1440p, .smooth1440p60, .smooth1800p60, .fullChroma1080p60, .fullChroma1080p30:
             return "H.264"
         case .crisp2160p60, .native5k, .native5k60Experimental:
             return "HEVC"
@@ -258,7 +280,7 @@ enum TBDisplayCapturePreset: String, CaseIterable, Identifiable {
         switch self {
         case .compatible1080p30, .legacy1080p60:
             return kCMVideoCodecType_H264
-        case .standard1440p, .smooth1440p60, .smooth1800p60:
+        case .standard1440p, .smooth1440p60, .smooth1800p60, .fullChroma1080p60, .fullChroma1080p30:
             return kCMVideoCodecType_H264
         case .crisp2160p60, .native5k, .native5k60Experimental:
             return kCMVideoCodecType_HEVC
@@ -277,9 +299,9 @@ enum TBDisplayCapturePreset: String, CaseIterable, Identifiable {
         switch self {
         case .compatible1080p30, .legacy1080p60:
             return self == .compatible1080p30 ? 30 : 60
-        case .standard1440p:
+        case .standard1440p, .fullChroma1080p30:
             return 30
-        case .smooth1440p60:
+        case .smooth1440p60, .fullChroma1080p60:
             return 60
         case .smooth1800p60:
             return 60
@@ -302,7 +324,7 @@ enum TBDisplayCapturePreset: String, CaseIterable, Identifiable {
             return 60
         case .smooth1800p60:
             return 60
-        case .crisp2160p60:
+        case .crisp2160p60, .fullChroma1080p60, .fullChroma1080p30:
             return 60
         case .native5k:
             return 48
@@ -319,8 +341,10 @@ enum TBDisplayCapturePreset: String, CaseIterable, Identifiable {
             return 2
         case .smooth1440p60:
             return 1
-        case .smooth1800p60, .crisp2160p60:
+        case .smooth1800p60, .crisp2160p60, .fullChroma1080p60:
             return 1
+        case .fullChroma1080p30:
+            return 2
         case .native5k, .native5k60Experimental:
             return 1
         }
@@ -332,7 +356,7 @@ enum TBDisplayCapturePreset: String, CaseIterable, Identifiable {
             // Desktop text needs quality at the existing bitrate; latency is
             // bounded separately by no reordering and the in-flight frame gate.
             return false
-        case .standard1440p:
+        case .standard1440p, .fullChroma1080p60, .fullChroma1080p30:
             return false
         case .smooth1440p60, .smooth1800p60, .crisp2160p60, .native5k, .native5k60Experimental:
             return true
@@ -353,7 +377,8 @@ enum TBDisplayCapturePreset: String, CaseIterable, Identifiable {
             return 0
         case .standard1440p:
             return 1
-        case .smooth1440p60, .smooth1800p60, .crisp2160p60, .native5k, .native5k60Experimental:
+        case .smooth1440p60, .smooth1800p60, .crisp2160p60, .native5k, .native5k60Experimental,
+             .fullChroma1080p60, .fullChroma1080p30:
             return 0
         }
     }
@@ -372,7 +397,8 @@ enum TBDisplayCapturePreset: String, CaseIterable, Identifiable {
         switch self {
         case .standard1440p, .smooth1440p60, .smooth1800p60:
             return .nominal
-        case .compatible1080p30, .legacy1080p60, .crisp2160p60, .native5k, .native5k60Experimental:
+        case .compatible1080p30, .legacy1080p60, .crisp2160p60, .native5k, .native5k60Experimental,
+             .fullChroma1080p60, .fullChroma1080p30:
             // Capture backing pixels before scaling to the requested output.
             // A nominal 1 point = 1 pixel source loses Retina text detail first.
             return .best
@@ -387,7 +413,7 @@ enum TBDisplayCapturePreset: String, CaseIterable, Identifiable {
             return 60
         case .smooth1440p60, .smooth1800p60:
             return 60
-        case .crisp2160p60:
+        case .crisp2160p60, .fullChroma1080p60, .fullChroma1080p30:
             return 60
         case .native5k:
             return 48
@@ -404,7 +430,7 @@ enum TBDisplayCapturePreset: String, CaseIterable, Identifiable {
     /// than the receiver's default 2560 x 1440.
     func renderMatchedDisplayMode(hiDPI: Bool) -> TBVirtualDisplayModeSize {
         let scale = hiDPI ? 2 : 1
-        return TBVirtualDisplayModeSize(width: width / scale, height: height / scale, hiDPI: hiDPI)
+        return TBVirtualDisplayModeSize(width: captureWidth / scale, height: captureHeight / scale, hiDPI: hiDPI)
     }
 
     /// Logical desktop size the user ends up with under render matching.
@@ -482,8 +508,8 @@ private final class TBDirectDisplayStreamCapture {
 
         let displayStream = CGDisplayStream(
             dispatchQueueDisplay: displayID,
-            outputWidth: preset.width,
-            outputHeight: preset.height,
+            outputWidth: preset.captureWidth,
+            outputHeight: preset.captureHeight,
             pixelFormat: Int32(kCVPixelFormatType_32BGRA),
             properties: properties,
             queue: queue
@@ -541,6 +567,9 @@ private final class TBVideoPipeline: @unchecked Sendable {
     private let displayName: String
     private let displayID: CGDirectDisplayID
     private let usesRawNV12: Bool
+    private let fullRangeVideo: Bool
+    private var doubledFramePool: CVPixelBufferPool?
+    private var doubledFrameFailureLogged = false
     private let onFirstFrame: @Sendable () -> Void
     private let onFailure: @Sendable () -> Void
 
@@ -581,6 +610,7 @@ private final class TBVideoPipeline: @unchecked Sendable {
          displayName: String,
          displayID: CGDirectDisplayID,
          usesRawNV12: Bool,
+         fullRangeVideo: Bool,
          ackAlreadySent: Bool,
          onFirstFrame: @escaping @Sendable () -> Void,
          onFailure: @escaping @Sendable () -> Void) {
@@ -595,6 +625,7 @@ private final class TBVideoPipeline: @unchecked Sendable {
         self.displayName = displayName
         self.displayID = displayID
         self.usesRawNV12 = usesRawNV12
+        self.fullRangeVideo = fullRangeVideo
         self.ackSent = ackAlreadySent
         self.onFirstFrame = onFirstFrame
         self.onFailure = onFailure
@@ -789,14 +820,14 @@ private final class TBVideoPipeline: @unchecked Sendable {
         }
 
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_RealTime, value: kCFBooleanTrue)
-        // The receiver's NV12 shader uses limited-range BT.709. Both capture
+        // The receiver's NV12 shader uses limited-range BT.709, or full-range
+        // BT.601 for the full-color presets when it reports support. Both capture
         // paths produce sRGB, so label the encoded stream with that same contract.
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ColorPrimaries,
                              value: kCVImageBufferColorPrimaries_ITU_R_709_2)
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_TransferFunction,
                              value: kCVImageBufferTransferFunction_sRGB)
-        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_YCbCrMatrix,
-                             value: kCVImageBufferYCbCrMatrix_ITU_R_709_2)
+        VTSessionSetProperty(session, key: kVTCompressionPropertyKey_YCbCrMatrix, value: streamMatrix)
         if codecType == kCMVideoCodecType_HEVC {
             VTSessionSetProperty(session, key: kVTCompressionPropertyKey_ProfileLevel, value: kVTProfileLevel_HEVC_Main_AutoLevel)
         } else {
@@ -869,8 +900,8 @@ private final class TBVideoPipeline: @unchecked Sendable {
 
         let attrs: NSDictionary = [
             kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA,
-            kCVPixelBufferWidthKey: preset.width,
-            kCVPixelBufferHeightKey: preset.height,
+            kCVPixelBufferWidthKey: preset.captureWidth,
+            kCVPixelBufferHeightKey: preset.captureHeight,
             kCVPixelBufferIOSurfacePropertiesKey: NSDictionary()
         ]
         var unmanagedPixelBuffer: Unmanaged<CVPixelBuffer>?
@@ -899,7 +930,64 @@ private final class TBVideoPipeline: @unchecked Sendable {
         encode(pixelBuffer: pixelBuffer, presentationTimeStamp: pts, using: encoder)
     }
 
-    private func encode(pixelBuffer: CVPixelBuffer, presentationTimeStamp pts: CMTime, using encoder: VTCompressionSession) {
+    private var streamMatrix: CFString {
+        preset.doublesChroma && fullRangeVideo
+            ? kCVImageBufferYCbCrMatrix_ITU_R_601_4 : kCVImageBufferYCbCrMatrix_ITU_R_709_2
+    }
+
+    /// Full-color presets: turns the captured BGRA desktop into a doubled NV12
+    /// frame whose chroma plane has one sample per desktop pixel.
+    private func makeChromaDoubledFrame(from source: CVPixelBuffer) -> CVPixelBuffer? {
+        let width = CVPixelBufferGetWidth(source), height = CVPixelBufferGetHeight(source)
+        guard CVPixelBufferGetPixelFormatType(source) == kCVPixelFormatType_32BGRA,
+              width * 2 == preset.width, height * 2 == preset.height else { return nil }
+        if doubledFramePool == nil {
+            let attributes: NSDictionary = [
+                kCVPixelBufferPixelFormatTypeKey: fullRangeVideo
+                    ? kCVPixelFormatType_420YpCbCr8BiPlanarFullRange : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+                kCVPixelBufferWidthKey: preset.width,
+                kCVPixelBufferHeightKey: preset.height,
+                kCVPixelBufferIOSurfacePropertiesKey: NSDictionary()
+            ]
+            CVPixelBufferPoolCreate(kCFAllocatorDefault, nil, attributes, &doubledFramePool)
+        }
+        var created: CVPixelBuffer?
+        guard let pool = doubledFramePool,
+              CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pool, &created) == kCVReturnSuccess,
+              let output = created,
+              CVPixelBufferLockBaseAddress(source, .readOnly) == kCVReturnSuccess else { return nil }
+        defer { CVPixelBufferUnlockBaseAddress(source, .readOnly) }
+        guard CVPixelBufferLockBaseAddress(output, []) == kCVReturnSuccess else { return nil }
+        defer { CVPixelBufferUnlockBaseAddress(output, []) }
+        guard let pixels = CVPixelBufferGetBaseAddress(source),
+              let luma = CVPixelBufferGetBaseAddressOfPlane(output, 0),
+              let chroma = CVPixelBufferGetBaseAddressOfPlane(output, 1),
+              rv_chroma_doubled_nv12_from_bgra(
+                pixels.assumingMemoryBound(to: UInt8.self), CVPixelBufferGetBytesPerRow(source), width, height,
+                luma.assumingMemoryBound(to: UInt8.self), CVPixelBufferGetBytesPerRowOfPlane(output, 0),
+                chroma.assumingMemoryBound(to: UInt8.self), CVPixelBufferGetBytesPerRowOfPlane(output, 1),
+                fullRangeVideo ? 1 : 0) == 1 else { return nil }
+        CVBufferSetAttachment(output, kCVImageBufferYCbCrMatrixKey, streamMatrix, .shouldPropagate)
+        CVBufferSetAttachment(output, kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_709_2, .shouldPropagate)
+        CVBufferSetAttachment(output, kCVImageBufferTransferFunctionKey, kCVImageBufferTransferFunction_sRGB, .shouldPropagate)
+        return output
+    }
+
+    private func encode(pixelBuffer source: CVPixelBuffer, presentationTimeStamp pts: CMTime, using encoder: VTCompressionSession) {
+        let pixelBuffer: CVPixelBuffer
+        if preset.doublesChroma {
+            guard let doubled = makeChromaDoubledFrame(from: source) else {
+                droppedFrames += 1
+                if !doubledFrameFailureLogged {
+                    doubledFrameFailureLogged = true
+                    TBLog.connection.error("full-color conversion failed: source \(CVPixelBufferGetWidth(source), privacy: .public)x\(CVPixelBufferGetHeight(source), privacy: .public) format \(CVPixelBufferGetPixelFormatType(source), privacy: .public)")
+                }
+                return
+            }
+            pixelBuffer = doubled
+        } else {
+            pixelBuffer = source
+        }
         var pts = pts
         if let last = lastEncodedDisplayPTS, CMTimeCompare(pts, last) <= 0 {
             pts = CMTimeAdd(last, CMTime(value: 1, timescale: 600))
@@ -3041,7 +3129,7 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
         guard let connection else { return false }
         do {
             let preset = capturePreset
-            let usesRawNV12 = rawNV12Enabled(for: profile)
+            let usesRawNV12 = rawNV12Enabled(for: profile) && !preset.doublesChroma
             let videoCeiling = TBDisplaySenderService.shared.videoBandwidthCeiling(for: self)
             let requiredMbps = usesRawNV12
                 ? Double(preset.width) * Double(preset.height) * 12 * Double(preset.expectedFrameRate) / 1_000_000 * 1.2
@@ -3069,6 +3157,7 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
                 displayName: session.displayName,
                 displayID: session.displayID,
                 usesRawNV12: usesRawNV12,
+                fullRangeVideo: profile.supportsFullRangeVideo == true,
                 ackAlreadySent: sessionAckSent,
                 onFirstFrame: { [weak self] in
                     Task { @MainActor in
@@ -3115,14 +3204,16 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
             }
 
             let configuration = SCStreamConfiguration()
-            configuration.width = preset.width
-            configuration.height = preset.height
+            configuration.width = preset.captureWidth
+            configuration.height = preset.captureHeight
             configuration.minimumFrameInterval = CMTime(value: 1, timescale: Int32(preset.expectedFrameRate))
             // One image is retained for idle refresh, with free surfaces left
             // for capture and the in-flight encoder. Coalescing still prevents
             // a FIFO of old frames from increasing display latency.
             configuration.queueDepth = max(3, preset.queueDepth)
-            configuration.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+            // Full-color presets take RGB and build their own doubled NV12 frame.
+            configuration.pixelFormat = preset.doublesChroma
+                ? kCVPixelFormatType_32BGRA : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
             // Avoid inheriting a wide-gamut display profile or an implicit YUV
             // matrix while the receiver renders with a fixed BT.709 conversion.
             configuration.colorSpaceName = CGColorSpace.sRGB

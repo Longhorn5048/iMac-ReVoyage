@@ -546,6 +546,10 @@ extension TBDisplayCapturePreset {
             return TBDisplaySenderL10n.text("sender.profile.native_5k", language)
         case .native5k60Experimental:
             return TBDisplaySenderL10n.text("sender.profile.native_5k_60_experimental", language)
+        case .fullChroma1080p60:
+            return TBDisplaySenderL10n.text("sender.profile.full_color", language)
+        case .fullChroma1080p30:
+            return TBDisplaySenderL10n.text("sender.profile.full_color_30", language)
         }
     }
 }
