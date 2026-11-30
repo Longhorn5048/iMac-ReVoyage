@@ -159,6 +159,15 @@ final class TBReceiverUpdater {
                 }
                 phase = .installing; progress = 1
                 try await poll(requestID: requestID.uuidString, host: host, localIP: localIP, onVerifying: resume)
+                if phase == .failed, resumed {
+                    // The trial version was stopped again; reach the restored one.
+                    try? await Task.sleep(for: .seconds(3))
+                    for session in resumeSessions where shouldResume && !session.isStreaming
+                        && service.sessions.contains(where: { $0.id == session.id }) && session.receiverIP == host {
+                        session.stop()
+                        session.connect()
+                    }
+                }
                 guard phase == .completed, alsoSender else { return }
                 // Let the stream settle so the Sender installer sees a picture and runs its own trial.
                 resume()
