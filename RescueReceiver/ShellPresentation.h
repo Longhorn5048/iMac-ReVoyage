@@ -49,4 +49,15 @@ static inline int rv_shell_no_signal_should_sleep(uint64_t no_signal_since_ms, u
     return now_ms - no_signal_since_ms >= timeout_ms && hid_idle_ms >= timeout_ms;
 }
 
+/* An explicit off (manual, or the Sender asleep) must hold. macOS can light
+ * the panel again on its own (a notification, a network or USB wake), and
+ * with the picture covered that leaves only the backlight burning. Sleep the
+ * panel again once it has been lit and nobody has touched this iMac for
+ * RV_SHELL_OFF_RESLEEP_MS; local keyboard/mouse use keeps it lit meanwhile. */
+#define RV_SHELL_OFF_RESLEEP_MS 10000ULL
+static inline int rv_shell_off_should_resleep(uint64_t lit_since_ms, uint64_t now_ms, uint64_t hid_idle_ms) {
+    if (!lit_since_ms || now_ms < lit_since_ms) return 0;
+    return now_ms - lit_since_ms >= RV_SHELL_OFF_RESLEEP_MS && hid_idle_ms >= RV_SHELL_OFF_RESLEEP_MS;
+}
+
 #endif
