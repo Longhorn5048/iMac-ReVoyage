@@ -137,6 +137,8 @@ static NSString * const RVNoSignalStandbyKey = @"NoSignalDisplayOffSeconds";
 @property(nonatomic) uint64_t presentationGeneration;
 @property(nonatomic) uint64_t toastGeneration;
 @property(nonatomic) BOOL standbyRequested;
+@property(nonatomic) uint64_t offLitSinceMs;
+@property(nonatomic) BOOL panelResleepPending;
 @property(nonatomic) BOOL permissionPromptPending;
 @property(nonatomic) BOOL returnWhenPermitted;
 @property(nonatomic, strong) NSTextField *titleLabel;
@@ -736,6 +738,33 @@ static NSString * const RVNoSignalStandbyKey = @"NoSignalDisplayOffSeconds";
     });
 }
 
+/* Explicit off: put the panel back to sleep if something else lit it. */
+- (void)keepPanelOffAt:(uint64_t)now {
+    if (self.displaySleepPending || self.panelResleepPending || CGDisplayIsAsleep(CGMainDisplayID())) { self.offLitSinceMs = 0; return; }
+    if (!self.offLitSinceMs) { self.offLitSinceMs = now ? now : 1; return; }
+    const uint64_t idleMs = (uint64_t)(CGEventSourceSecondsSinceLastEventType(
+        kCGEventSourceStateCombinedSessionState, kCGAnyInputEventType) * 1000.0);
+    if (!rv_shell_off_should_resleep(self.offLitSinceMs, now, idleMs)) return;
+    self.offLitSinceMs = 0;
+    self.panelResleepPending = YES;
+    NSLog(@"Panel lit during explicit off; sleeping it again");
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        pid_t pid = 0;
+        char *argv[] = { "/usr/bin/pmset", "displaysleepnow", NULL };
+        if (posix_spawn(&pid, argv[0], NULL, NULL, argv, environ) == 0) {
+            int status = 0;
+            pid_t waited;
+            do { waited = waitpid(pid, &status, 0); } while (waited < 0 && errno == EINTR);
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self.panelResleepPending = NO;
+            /* An awake request that arrived meanwhile lights the panel here. */
+            self.displaySleeping = YES;
+            [self updateVideoPresentation:self.showingVideo];
+        });
+    });
+}
+
 - (void)updateVideoPresentation:(BOOL)active {
     const uint64_t now = RVMonotonicMilliseconds();
     enum rv_display_power_mode power = rv_display_power_update(&_signalState, now);
@@ -770,8 +799,10 @@ static NSString * const RVNoSignalStandbyKey = @"NoSignalDisplayOffSeconds";
             IOPMAssertionRelease(self.displayAssertion);
             self.displayAssertion = kIOPMNullAssertionID;
         }
+        [self keepPanelOffAt:now];
         return; /* Frames/HDMI reconnects cannot override explicit off. */
     }
+    self.offLitSinceMs = 0;
     const uint64_t standbyMs = (uint64_t)MAX((NSInteger)0,
         [NSUserDefaults.standardUserDefaults integerForKey:RVNoSignalStandbyKey]) * 1000ULL;
     if (standbyMs && view == RV_SHELL_VIEW_NO_SIGNAL) {
