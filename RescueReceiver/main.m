@@ -51,6 +51,8 @@ static NSString *RVShellText(NSString *key, BOOL chinese) {
             @"exit_confirm": @[@"Press Esc again for the iMac desktop", @"再按一次 Esc 返回 iMac 桌面"],
             @"restore_confirm": @[@"Press U again to restore the previous ReVoyage version", @"再按一次 U 恢复上一版 ReVoyage"],
             @"restore_missing": @[@"No previous ReVoyage version to restore", @"没有可恢复的上一版 ReVoyage"],
+            @"restore_busy": @[@"An update is still being installed or verified; try again in a few minutes",
+                               @"更新仍在安装或验证中，请几分钟后再试"],
             @"restore_started": @[@"Restoring the previous ReVoyage version…", @"正在恢复上一版 ReVoyage…"],
             @"toast_rescue": @[@"HDMI Rescue", @"HDMI Rescue"],
             @"toast_network": @[@"Network stream", @"网络串流"],
@@ -593,6 +595,14 @@ static NSString * const RVNoSignalStandbyKey = @"NoSignalDisplayOffSeconds";
         ![files isReadableFileAtPath:installer]) {
         [self showToast:[self text:@"restore_missing"]];
         return;
+    }
+    /* Another install (an update on trial restores itself) owns the apps right now. */
+    for (NSString *entry in [files contentsOfDirectoryAtPath:apps error:nil]) {
+        NSDate *changed = [files attributesOfItemAtPath:[apps stringByAppendingPathComponent:entry] error:nil].fileModificationDate;
+        if ([entry hasPrefix:@".install."] && changed && -changed.timeIntervalSinceNow < 600) {
+            [self showToast:[self text:@"restore_busy"]];
+            return;
+        }
     }
     uint64_t armed = self.restoreArmedMs;
     const BOOL confirmed = rv_shell_exit_press(&armed, RVMonotonicMilliseconds());
