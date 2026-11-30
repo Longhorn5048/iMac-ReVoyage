@@ -1429,6 +1429,8 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
     private var senderPowerTimeout: Task<Void, Never>?
     private var allowSystemSleep: (@MainActor () -> Void)?
     private var sleepState = TBSenderSleepState()
+    private var lastWakeEvidence: Bool?
+    private var connectionSleptThrough = false
     private var sleepStartedUptime: TimeInterval?
     private var displayWakePollTask: Task<Void, Never>?
     private var systemPowerObserver: TBSystemPowerObserver?
@@ -2081,6 +2083,7 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
         connection?.stateUpdateHandler = nil
         connection?.cancel()
         connection = nil
+        connectionSleptThrough = false
         if !sleepState.needsResume {
             retainedSleepDisplayKey = nil
             let currentSession = session
@@ -3959,6 +3962,8 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
 
     private func handleSenderSleep(system: Bool, allowSleep: (@MainActor () -> Void)? = nil) {
         if !sleepState.isSleeping { sleepStartedUptime = ProcessInfo.processInfo.systemUptime }
+        if system { connectionSleptThrough = connection != nil }
+        lastWakeEvidence = nil
         sleepState.sleep(system: system, activeSession: !isCableTestConnection && (isStreaming || activeProfile != nil))
         wakeRecoveryTask?.cancel()
         wakeRecoveryTask = nil
@@ -3985,15 +3990,23 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
 
     /// A background (dark) wake powers the system on without lighting any
     /// panel. A virtual display may not report itself asleep, so a headless
-    /// Sender also needs evidence that somebody woke it: keyboard or mouse
-    /// input newer than the sleep. `screensDidWakeNotification` remains the
-    /// authoritative signal and bypasses this check.
+    /// Sender also needs evidence that the wake is for a person: powerd's
+    /// video capability, or keyboard/mouse input newer than the sleep (the
+    /// key or button that wakes the Mac is not always delivered as input).
+    /// `screensDidWakeNotification` remains authoritative and bypasses this.
     private func displaysLitForUser() -> Bool {
         guard Self.anyDisplayAwake() else { return false }
         guard let sleepStartedUptime, let anyInput = CGEventType(rawValue: ~0) else { return true }
         let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyInput)
-        return TBSenderSleepState.userActiveSinceSleep(
+        let fullWake = TBSenderSleepState.systemHasVideoCapability()
+        let userActive = TBSenderSleepState.userActiveSinceSleep(
             hidIdle: idle, sinceSleep: ProcessInfo.processInfo.systemUptime - sleepStartedUptime)
+        let lit = TBSenderSleepState.wokeForUser(displaysAwake: true, fullWake: fullWake, userActive: userActive)
+        if lit != lastWakeEvidence {
+            lastWakeEvidence = lit
+            TBLog.connection.info("Sender wake evidence: fullWake=\(String(describing: fullWake), privacy: .public) input=\(userActive, privacy: .public) -> \(lit ? "awake" : "background", privacy: .public)")
+        }
+        return lit
     }
 
     private func handleSenderWake(system: Bool) {
@@ -4004,7 +4017,7 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
             displayWakePollTask?.cancel()
             displayWakePollTask = Task { @MainActor [weak self] in
                 while true {
-                    do { try await Task.sleep(nanoseconds: 1_000_000_000) } catch { return }
+                    do { try await Task.sleep(nanoseconds: 250_000_000) } catch { return }
                     guard let self, self.sleepState.screensSleeping, !self.sleepState.systemSleeping else { return }
                     if self.displaysLitForUser() { self.handleSenderWake(system: false); return }
                 }
@@ -4035,6 +4048,7 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
                 if self.connection !== observedConnection {
                     observedConnection = self.connection
                     connectionStartedAt = now
+                    self.connectionSleptThrough = false
                 }
                 let captureReady = self.isStreaming && !self.isRestartingCaptureAfterWake &&
                     (self.pipeline?.sentFramesSnapshot ?? 0) > 0 &&
@@ -4055,7 +4069,8 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
                 if self.connection != nil && TBSenderWakeRecovery.shouldReconnect(
                     elapsed: now - connectionStartedAt,
                     requiresPowerAck: self.activeProfile?.supportsSenderPower == true,
-                    powerConfirmed: self.senderPowerAwakeConfirmed, captureReady: captureReady) {
+                    powerConfirmed: self.senderPowerAwakeConfirmed, captureReady: captureReady,
+                    sleptThrough: self.connectionSleptThrough) {
                     TBLog.connection.warning("Sender wake: transport/capture recovery stalled; reconnecting")
                     self.stop(resetStatusTo: nil)
                 }
