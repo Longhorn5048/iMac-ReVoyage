@@ -113,6 +113,18 @@ final class TBReceiverUpdater {
     var isBusy: Bool { [.preparing, .checking, .uploading, .installing, .verifying, .updatingSender].contains(phase) }
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var shouldResume = true
+    @ObservationIgnored private var resumeSessions: [TBDisplaySenderSession] = []
+    @ObservationIgnored private weak var resumeService: TBDisplaySenderService?
+    @ObservationIgnored private var resumed = false
+
+    /// Reconnects, once per update, the sessions the update stopped.
+    private func resume() {
+        guard !resumed, let service = resumeService else { return }
+        resumed = true
+        for session in resumeSessions where shouldResume && service.sessions.contains(where: { $0.id == session.id }) && session.receiverIP == host {
+            session.connect()
+        }
+    }
 
     func cancelAutomaticResume() { shouldResume = false }
 
@@ -122,18 +134,11 @@ final class TBReceiverUpdater {
         guard !isBusy else { return }
         self.host = host; phase = .preparing; errorCode = ""; progress = 0; shouldResume = true
         task = Task {
-            var resumeSessions: [TBDisplaySenderSession] = []
-            var resumed = false
-            @MainActor func resume() {
-                guard !resumed else { return }
-                resumed = true
-                for session in resumeSessions where shouldResume && service.sessions.contains(where: { $0.id == session.id }) && session.receiverIP == host {
-                    session.connect()
-                }
-            }
+            resumeSessions = []; resumeService = service; resumed = false
             defer {
                 task = nil
                 resume()
+                resumeSessions = []; resumeService = nil
             }
             do {
                 let package = try await Task.detached { try TBReceiverUpdateProtocol.Package.prepare(packageURL) }.value
@@ -158,7 +163,7 @@ final class TBReceiverUpdater {
                     errorCode = object?["error"] ?? "transfer_failed"; phase = .failed; return
                 }
                 phase = .installing; progress = 1
-                try await poll(requestID: requestID.uuidString, host: host, localIP: localIP, onVerifying: resume)
+                try await poll(requestID: requestID.uuidString, host: host, localIP: localIP)
                 if phase == .failed, resumed {
                     // The trial version was stopped again; reach the restored one.
                     try? await Task.sleep(for: .seconds(3))
@@ -202,7 +207,7 @@ final class TBReceiverUpdater {
         }
         return status
     }
-    private func poll(requestID: String, host: String, localIP: String?, onVerifying: @MainActor () -> Void = {}) async throws {
+    private func poll(requestID: String, host: String, localIP: String?) async throws {
         var deadline = ProcessInfo.processInfo.systemUptime + 180
         while ProcessInfo.processInfo.systemUptime < deadline {
             try await Task.sleep(for: .seconds(1))
@@ -212,7 +217,7 @@ final class TBReceiverUpdater {
                 // The new version is running; it stays only if our picture returns.
                 phase = .verifying
                 deadline = ProcessInfo.processInfo.systemUptime + 240
-                onVerifying()
+                resume()
             }
             if status.phase == "completed" {
                 // Keep the update controls disabled while the listener settles.
