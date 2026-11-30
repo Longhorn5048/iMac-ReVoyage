@@ -5,6 +5,14 @@ PACKAGE_DIR="$(cd "$(dirname "$0")" && pwd)"
 INSTALL_HOME="$HOME"
 REMOTE_UPDATE=0
 SSH_ONLY=0
+# --trial (last argument): a picture was on this iMac when the update began.
+# Keep the transaction open until the new version shows one too, else restore.
+TRIAL=0
+RESTORE_PREVIOUS=0
+if [[ "$#" -ge 2 && "${@[-1]}" == --trial ]]; then
+    TRIAL=1
+    argv[-1]=()
+fi
 # Filesystem-only fixtures cannot control actual services. No Python dependency.
 if [[ "${1:-}" == "--test-root" ]]; then
     [[ "$#" -eq 2 && "${REVOYAGE_DRY_RUN:-0}" == 1 && -d "$2" && ! -L "$2" ]] || exit 64
@@ -13,6 +21,8 @@ if [[ "${1:-}" == "--test-root" ]]; then
     [[ "$2" == "$INSTALL_HOME" && "$INSTALL_HOME" == "$TEST_BASE"/revoyage-install-test-*/home ]] || exit 64
 elif [[ "$#" -eq 1 && "$1" == --remote-update && "${REVOYAGE_DRY_RUN:-0}" != 1 ]]; then
     REMOTE_UPDATE=1
+elif [[ "$#" -eq 1 && "$1" == --restore-previous && "${REVOYAGE_DRY_RUN:-0}" != 1 ]]; then
+    RESTORE_PREVIOUS=1
 elif [[ "$#" -eq 1 && "$1" == --enable-ssh ]]; then
     SSH_ONLY=1
 elif [[ "$#" -ne 0 ]]; then
@@ -72,6 +82,23 @@ TARGET_DIR="$INSTALL_HOME/Applications/iMac ReVoyage"
 AGENTS="$INSTALL_HOME/Library/LaunchAgents"
 LOGS="$INSTALL_HOME/Library/Logs/iMac ReVoyage"
 UID_NUMBER="$(id -u)"
+# The version replaced by the last successful install, kept for
+# --restore-previous (Rescue: press U twice). Laid out like a package.
+PREVIOUS="$TARGET_DIR/.previous"
+if [[ "$RESTORE_PREVIOUS" == 1 ]]; then
+    PACKAGE_DIR="$PREVIOUS"
+    [[ -d "$PACKAGE_DIR/iMac ReVoyage Receiver.app" ]] || { echo "没有可恢复的上一版。" >&2; exit 1; }
+fi
+TRIAL_ROOT="$INSTALL_HOME/Library/Application Support/TargetBridge Receiver"
+HEARTBEAT="$TRIAL_ROOT/picture-heartbeat"
+VERIFYING="$TRIAL_ROOT/Updates/verifying"
+TRIAL_SECONDS=180
+TRIAL_HOLD_SECONDS=20
+if [[ "${REVOYAGE_DRY_RUN:-0}" == 1 ]]; then
+    TRIAL_SECONDS="${REVOYAGE_TRIAL_SECONDS:-180}"
+    TRIAL_HOLD_SECONDS="${REVOYAGE_TRIAL_HOLD_SECONDS:-20}"
+fi
+trial_failed=0
 for app in Receiver Rescue 'Storage Watcher'; do
     [[ -d "$PACKAGE_DIR/iMac ReVoyage $app.app" ]] || { echo "缺少 $app.app" >&2; exit 1; }
 done
@@ -114,6 +141,11 @@ finish() {
     if ! rollback; then
         echo "恢复失败，旧文件保留在：$STAGE；请恢复文件并重新启动服务。" >&2
         exit 1
+    fi
+    rm -f "$VERIFYING"
+    if [[ "$result" == 0 && -d "$STAGE/backup-apps/iMac ReVoyage Receiver.app" ]]; then
+        # Best effort: a failure here must not fail a completed install.
+        rm -rf "$PREVIOUS" && mv "$STAGE/backup-apps" "$PREVIOUS" || true
     fi
     rm -rf "$STAGE"
     exit "$result"
@@ -206,6 +238,30 @@ if [[ "${REVOYAGE_DRY_RUN:-0}" != 1 ]]; then
 
 fi
 
+# The Receiver touches $HEARTBEAT while it presents network video. Succeeds
+# once it has done so $TRIAL_HOLD_SECONDS after the new services started.
+wait_for_picture() {
+    local start now seen
+    start="$(/bin/date +%s)"
+    mkdir -p "$TRIAL_ROOT/Updates" || return 1
+    : > "$VERIFYING" || return 1
+    echo "等待新版显示画面（最多 $TRIAL_SECONDS 秒）…"
+    while true; do
+        /bin/sleep 1
+        now="$(/bin/date +%s)"
+        seen="$(/usr/bin/stat -f %m "$HEARTBEAT" 2>/dev/null || echo 0)"
+        if (( seen >= start + TRIAL_HOLD_SECONDS )); then
+            rm -f "$VERIFYING"
+            echo "新版已显示画面。"
+            return 0
+        fi
+        if (( now - start >= TRIAL_SECONDS )); then
+            rm -f "$VERIFYING"
+            return 1
+        fi
+    done
+}
+
 commit_group() {
     tx_active=1
     tx_running=(); tx_stopped=(); tx_new_apps=(); tx_new_agents=()
@@ -245,6 +301,9 @@ commit_group() {
             launchctl bootstrap "gui/$UID_NUMBER" "$AGENTS/$label.plist" || return 1
         done
     fi
+    if [[ "$TRIAL" == 1 && "${tx_labels[1]}" == re.voyage.rescue ]]; then
+        wait_for_picture || { trial_failed=1; return 1; }
+    fi
     tx_active=0
     return 0
 }
@@ -252,7 +311,13 @@ commit_group() {
 tx_apps=(Rescue Receiver 'Storage Watcher')
 tx_labels=(re.voyage.rescue re.voyage.receiver re.voyage.storage)
 [[ "$updater_ready" == 0 ]] || tx_labels+=(re.voyage.updater)
-commit_group || { echo "核心升级失败，正在恢复原有安装与服务。" >&2; exit 1; }
+commit_group || {
+    if [[ "$trial_failed" == 1 ]]; then
+        echo "新版在 $TRIAL_SECONDS 秒内没有显示画面，正在恢复上一版。" >&2
+        exit 75
+    fi
+    echo "核心升级失败，正在恢复原有安装与服务。" >&2; exit 1;
+}
 if [[ "$media_ready" == 1 ]]; then
     tx_apps=('Media Bridge'); tx_labels=(re.voyage.media)
     if ! commit_group; then
@@ -264,7 +329,7 @@ fi
 if [[ "${REVOYAGE_DRY_RUN:-0}" == 1 ]]; then
     echo "Dry run: apps copied and LaunchAgent plists validated; services not started."
 else
-    if [[ "$REMOTE_UPDATE" == 0 ]]; then
+    if [[ "$REMOTE_UPDATE" == 0 && "$RESTORE_PREVIOUS" == 0 ]]; then
         enable_receiver_ssh || echo "SSH 设置未完成；稍后可单独重试，无需重新安装应用。" >&2
     else
         echo "远程更新保留 macOS 现有 SSH 设置，不请求本机管理员授权。"

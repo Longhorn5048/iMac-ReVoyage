@@ -2537,6 +2537,9 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
                 sendVolumeUpdate()
             case .receiverMetrics:
                 guard let metrics = TBMonitorProtocol.decodeJSON(TBMonitorReceiverMetrics.self, from: payload), metrics.isValid else { continue }
+                if isStreaming, metrics.submitted > 0, metrics.sinceSubmitMs < 2000 {
+                    TBSenderUpdateTrial.notePicture(receiver: receiverIP)
+                }
                 if automaticQuality, isStreaming, !metrics.raw, canRestartCapture,
                    let next = qualityPolicy?.consume(metrics, preset: capturePreset, now: ProcessInfo.processInfo.systemUptime) {
                     applyingAutomaticQuality = true
