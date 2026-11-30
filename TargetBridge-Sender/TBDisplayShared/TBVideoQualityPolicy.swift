@@ -20,14 +20,14 @@ struct TBVideoQualityPolicy {
     }
 
     static func codec(for preset: TBDisplayCapturePreset, receiverHEVC: Bool, senderHEVC: Bool) -> CMVideoCodecType {
-        if preset == .legacy1080p60 || preset == .compatible1080p30 { return kCMVideoCodecType_H264 }
+        if preset == .legacy1080p60 || preset == .compatible1080p30 || preset.doublesChroma { return kCMVideoCodecType_H264 }
         return receiverHEVC && senderHEVC ? kCMVideoCodecType_HEVC : kCMVideoCodecType_H264
     }
 
     // H.264 High is supported by the Catalina decoder. Its desktop-detail
     // tools do not require frame reordering, which stays disabled separately.
     static func h264Profile(for preset: TBDisplayCapturePreset) -> CFString {
-        preset == .legacy1080p60 || preset == .compatible1080p30
+        preset == .legacy1080p60 || preset == .compatible1080p30 || preset.doublesChroma
             ? kVTProfileLevel_H264_High_AutoLevel : kVTProfileLevel_H264_Main_AutoLevel
     }
 

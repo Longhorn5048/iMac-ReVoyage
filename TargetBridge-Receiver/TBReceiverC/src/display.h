@@ -87,6 +87,10 @@ void tb_disp_begin_frame_batch(struct tb_display *d);
 /* Returns 1 only after the fresh texture was submitted to SDL presentation. */
 int tb_disp_end_frame_batch(struct tb_display *d);
 
+/* Selects the YCbCr conversion for the next uploaded frame: full-range
+ * BT.601 when nonzero, otherwise video-range BT.709. */
+void tb_disp_set_full_range(struct tb_display *d, int full_range);
+
 /* Upload NV12 planes and present immediately unless a frame batch is active. */
 int tb_disp_render_nv12(struct tb_display *d,
                          const uint8_t *y, int y_stride,

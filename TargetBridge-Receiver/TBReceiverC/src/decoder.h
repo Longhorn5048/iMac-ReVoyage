@@ -23,6 +23,8 @@ void               tb_dec_destroy(struct tb_decoder *d);
 int                tb_dec_supports_hevc_hwdecode(void);
 /* -1 before output, 0 software, 1 hardware; observed from decoded frames. */
 int                tb_dec_observed_hardware(struct tb_decoder *d);
+/* 1 when the frame being delivered is full-range YCbCr; valid inside tb_frame_cb. */
+int                tb_dec_frame_full_range(struct tb_decoder *d);
 
 /* Reset decoder state on client disconnect.
  * Forces re-open on next param sets so a stale FFmpeg context doesn't

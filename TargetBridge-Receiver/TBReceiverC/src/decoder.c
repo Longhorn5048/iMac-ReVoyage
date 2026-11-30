@@ -44,6 +44,7 @@ struct tb_decoder {
 
     int               opened;
     int               observed_hardware;
+    int               frame_full_range;
 };
 
 /* Detect available HW device type (platform-specific). */
@@ -116,6 +117,7 @@ int tb_dec_supports_hevc_hwdecode(void) {
 }
 
 int tb_dec_observed_hardware(struct tb_decoder *d) { return d ? d->observed_hardware : -1; }
+int tb_dec_frame_full_range(struct tb_decoder *d) { return d ? d->frame_full_range : 0; }
 
 void tb_dec_reset(struct tb_decoder *d) {
     if (!d) return;
@@ -356,6 +358,12 @@ int tb_dec_feed_frame(struct tb_decoder *d, const uint8_t *avcc, size_t len) {
         if (r < 0) { fprintf(stderr, "[dec] recv_frame=%d\n", r); return -1; }
 
         d->observed_hardware = d->hw_frame->format == hw_pix_fmt;
+        int full_range = d->hw_frame->color_range == AVCOL_RANGE_JPEG;
+        if (full_range != d->frame_full_range) {
+            fprintf(stderr, "[dec] stream color range=%s matrix=%d\n",
+                    full_range ? "full" : "video", (int)d->hw_frame->colorspace);
+        }
+        d->frame_full_range = full_range;
 #if defined(__APPLE__)
         /* Zero-copy fast path: VideoToolbox decoded frames carry a
          * CVPixelBufferRef in data[3]. Locking its base address gives direct

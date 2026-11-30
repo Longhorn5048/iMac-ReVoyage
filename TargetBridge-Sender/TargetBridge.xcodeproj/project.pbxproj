@@ -140,6 +140,7 @@
 		9CEA5EB707F01E1708DA9170 /* TBDisplaySenderAutomation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TBDisplaySenderAutomation.swift; sourceTree = "<group>"; };
 		9D063CAADA68CC48C54157FB /* TBDisplaySenderLocalization.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TBDisplaySenderLocalization.swift; sourceTree = "<group>"; };
 		A2A2BF4C28C13EA1E783CFBA /* TBWiredNetwork.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = TBWiredNetwork.m; sourceTree = "<group>"; };
+		7C4D0A11E2B94F6583AA10C2 /* ChromaDoubling.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ChromaDoubling.h; sourceTree = "<group>"; };
 		A32ABEBD5BF8D6CCC41D53CC /* DisplayPower.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = DisplayPower.h; sourceTree = "<group>"; };
 		A3964153C9F34085F90C2C26 /* audio-relay.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "audio-relay.json"; sourceTree = "<group>"; };
 		A3F0782C970AA23871AE73A6 /* TBConfigurationDiagnostics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TBConfigurationDiagnostics.swift; sourceTree = "<group>"; };
@@ -318,6 +319,7 @@
 		EC5C3CD2E8BF9290331E4183 /* TargetBridge-Shared */ = {
 			isa = PBXGroup;
 			children = (
+				7C4D0A11E2B94F6583AA10C2 /* ChromaDoubling.h */,
 				A32ABEBD5BF8D6CCC41D53CC /* DisplayPower.h */,
 				4D8F4C362895A93006B26C3A /* LocalConnection.h */,
 				CA2838C9BD1AC9F9D369209C /* ReceiverDebug.h */,

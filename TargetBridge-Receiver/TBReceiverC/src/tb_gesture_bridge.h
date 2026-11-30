@@ -11,6 +11,8 @@ void tb_gesture_bridge_set_active(int active);
  * Space (or can't be determined), 0 if it is on a different Space. */
 int tb_window_on_active_space(void *sdl_window);
 void tb_receiver_install_lifecycle_menu(void);
+/* Declares the receiver windows as sRGB so macOS color-matches them to the panel. */
+void tb_window_use_srgb(void);
 
 
 /* Strict JSON numeric validation; invalid input never changes backlight. */
