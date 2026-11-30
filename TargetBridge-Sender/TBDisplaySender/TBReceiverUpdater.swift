@@ -124,7 +124,7 @@ final class TBReceiverUpdater {
         task = Task {
             var resumeSessions: [TBDisplaySenderSession] = []
             var resumed = false
-            func resume() {
+            @MainActor func resume() {
                 guard !resumed else { return }
                 resumed = true
                 for session in resumeSessions where shouldResume && service.sessions.contains(where: { $0.id == session.id }) && session.receiverIP == host {
@@ -202,7 +202,7 @@ final class TBReceiverUpdater {
         }
         return status
     }
-    private func poll(requestID: String, host: String, localIP: String?, onVerifying: () -> Void = {}) async throws {
+    private func poll(requestID: String, host: String, localIP: String?, onVerifying: @MainActor () -> Void = {}) async throws {
         var deadline = ProcessInfo.processInfo.systemUptime + 180
         while ProcessInfo.processInfo.systemUptime < deadline {
             try await Task.sleep(for: .seconds(1))
