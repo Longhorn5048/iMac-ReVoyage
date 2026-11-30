@@ -131,7 +131,8 @@ final class TBReceiverUpdater {
     /// `alsoSender`: once the iMac has kept the new version, install the
     /// Sender from the same package too.
     func update(packageURL: URL, host: String, localIP: String?, service: TBDisplaySenderService, alsoSender: Bool = false) {
-        guard !isBusy else { return }
+        // A finished phase with a live task is still reconnecting sessions.
+        guard !isBusy, task == nil else { return }
         self.host = host; phase = .preparing; errorCode = ""; progress = 0; shouldResume = true
         task = Task {
             resumeSessions = []; resumeService = service; resumed = false
@@ -229,7 +230,8 @@ final class TBReceiverUpdater {
         throw TBReceiverUpdateProtocol.Failure.resultUnknown
     }
     func checkStatus(host: String, localIP: String?) {
-        guard !isBusy else { return }
+        // A finished phase with a live task is still reconnecting sessions.
+        guard !isBusy, task == nil else { return }
         self.host = host; phase = .checking; errorCode = ""
         task = Task {
             defer { task = nil }
