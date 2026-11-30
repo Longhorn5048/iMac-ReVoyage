@@ -21,6 +21,9 @@ final class TBCaptureContinuityTests: XCTestCase {
 
     func testWakeRecoveryReplacesStaleTransportAndStalledCapture() {
         XCTAssertFalse(TBSenderWakeRecovery.shouldReconnect(elapsed: 7.9, requiresPowerAck: true, powerConfirmed: false, captureReady: true))
+        XCTAssertFalse(TBSenderWakeRecovery.shouldReconnect(elapsed: 2.9, requiresPowerAck: true, powerConfirmed: false, captureReady: true, sleptThrough: true))
+        XCTAssertTrue(TBSenderWakeRecovery.shouldReconnect(elapsed: 3, requiresPowerAck: true, powerConfirmed: false, captureReady: true, sleptThrough: true))
+        XCTAssertFalse(TBSenderWakeRecovery.shouldReconnect(elapsed: 3, requiresPowerAck: true, powerConfirmed: true, captureReady: true, sleptThrough: true))
         XCTAssertTrue(TBSenderWakeRecovery.shouldReconnect(elapsed: 8, requiresPowerAck: true, powerConfirmed: false, captureReady: true))
         XCTAssertFalse(TBSenderWakeRecovery.shouldReconnect(elapsed: 8, requiresPowerAck: true, powerConfirmed: true, captureReady: false))
         XCTAssertTrue(TBSenderWakeRecovery.shouldReconnect(elapsed: 12, requiresPowerAck: true, powerConfirmed: true, captureReady: false))
@@ -157,6 +160,12 @@ final class TBCaptureContinuityTests: XCTestCase {
         XCTAssertTrue(TBSenderSleepState.userActiveSinceSleep(hidIdle: 0.4, sinceSleep: 5), "A key press woke the Mac")
         XCTAssertFalse(TBSenderSleepState.userActiveSinceSleep(hidIdle: .nan, sinceSleep: 5))
         XCTAssertFalse(TBSenderSleepState.userActiveSinceSleep(hidIdle: -1, sinceSleep: 5))
+        XCTAssertTrue(TBSenderSleepState.wokeForUser(displaysAwake: true, fullWake: true, userActive: false),
+                      "The waking key press is not always delivered as input")
+        XCTAssertFalse(TBSenderSleepState.wokeForUser(displaysAwake: true, fullWake: false, userActive: false), "Background wake")
+        XCTAssertFalse(TBSenderSleepState.wokeForUser(displaysAwake: true, fullWake: nil, userActive: false))
+        XCTAssertTrue(TBSenderSleepState.wokeForUser(displaysAwake: true, fullWake: nil, userActive: true))
+        XCTAssertFalse(TBSenderSleepState.wokeForUser(displaysAwake: false, fullWake: true, userActive: true))
     }
 
     func testFailedPreflightDoesNotOverrideSuccessfulScreenCaptureKitAccess() {

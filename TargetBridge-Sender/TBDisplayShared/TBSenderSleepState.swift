@@ -1,6 +1,7 @@
 import Foundation
 import IOKit
 import IOKit.pwr_mgt
+import SystemConfiguration
 
 /// Keeps recovery intent across transport failure, but never across user Stop.
 struct TBSenderSleepState {
@@ -31,6 +32,22 @@ struct TBSenderSleepState {
     /// is newer than the sleep can only come from the person waking the Mac.
     static func userActiveSinceSleep(hidIdle: TimeInterval, sinceSleep: TimeInterval) -> Bool {
         hidIdle.isFinite && sinceSleep.isFinite && hidIdle >= 0 && hidIdle < sinceSleep
+    }
+
+    /// Whether a wake is for a person. powerd's capability set is the direct
+    /// answer: a background (dark) wake runs without the video capability.
+    /// Fresh input stays as evidence for systems that do not publish it.
+    static func wokeForUser(displaysAwake: Bool, fullWake: Bool?, userActive: Bool) -> Bool {
+        displaysAwake && (fullWake == true || userActive)
+    }
+
+    /// `State:/IOKit/SystemPowerCapabilities` (kIOPMSystemPowerCapabilitiesKeySuffix).
+    /// nil when powerd does not publish it.
+    static func systemHasVideoCapability() -> Bool? {
+        guard let value = SCDynamicStoreCopyValue(nil, "State:/IOKit/SystemPowerCapabilities" as CFString) as? NSNumber else {
+            return nil
+        }
+        return value.intValue & 0x02 != 0 // kIOPMSystemPowerStateCapabilityVideo
     }
 
     mutating func resumed() { needsResume = false }
@@ -106,9 +123,13 @@ final class TBSystemPowerObserver {
 /// A TCP connection may remain nominally ready while the peer has reaped it.
 /// Bound each wake attempt rather than waiting for Network's eventual timeout.
 struct TBSenderWakeRecovery {
+    /// `sleptThrough`: the connection predates a system sleep. The Receiver
+    /// drops a silent Sender after 10 s, so that socket is almost certainly
+    /// dead, and a live one acknowledges the wake request well within 3 s.
     static func shouldReconnect(elapsed: Double, requiresPowerAck: Bool,
-                                powerConfirmed: Bool, captureReady: Bool) -> Bool {
-        (elapsed >= 8 && requiresPowerAck && !powerConfirmed) ||
+                                powerConfirmed: Bool, captureReady: Bool,
+                                sleptThrough: Bool = false) -> Bool {
+        (elapsed >= (sleptThrough ? 3 : 8) && requiresPowerAck && !powerConfirmed) ||
             (elapsed >= 12 && !captureReady)
     }
 }
