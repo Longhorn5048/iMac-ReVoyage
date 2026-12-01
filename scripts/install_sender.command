@@ -6,9 +6,10 @@ SOURCE="${1:-$SCRIPT_DIR/iMac ReVoyage Sender.app}"
 APPLICATIONS_DIR="${REVOYAGE_SENDER_APPLICATIONS_DIR:-$HOME/Applications}"
 # The virtual camera only registers from /Applications. A Sender that was moved
 # there is updated in place; otherwise a second copy would appear at home.
-if [[ -z "${REVOYAGE_SENDER_APPLICATIONS_DIR:-}" && -d "/Applications/iMac ReVoyage Sender.app" && -w /Applications &&
+SYSTEM_COPY_LOCKED=0
+if [[ -z "${REVOYAGE_SENDER_APPLICATIONS_DIR:-}" && -d "/Applications/iMac ReVoyage Sender.app" &&
       ! -d "$HOME/Applications/iMac ReVoyage Sender.app" ]]; then
-    APPLICATIONS_DIR=/Applications
+    if [[ -w /Applications ]]; then APPLICATIONS_DIR=/Applications; else SYSTEM_COPY_LOCKED=1; fi
 fi
 DEST="$APPLICATIONS_DIR/iMac ReVoyage Sender.app"
 STAGE="$APPLICATIONS_DIR/.ReVoyage-Sender-install-$$.app"
@@ -39,6 +40,9 @@ if [[ "${REVOYAGE_SENDER_TRIAL:-1}" != 0 && -d "$DEST" ]] && (( $(/bin/date +%s)
 fi
 
 fail() { echo "$1"; read -r '?按回车退出。' || true; exit 1; }
+# Installing a second copy at home would stop the working Sender without a
+# trial run or a way back, so refuse before anything is touched.
+[[ "$SYSTEM_COPY_LOCKED" == 0 ]] || fail '当前账户无法写入 /Applications，旧 Sender 未改动。请用管理员账户运行安装入口。'
 [[ -f "$SOURCE/Contents/Info.plist" ]] || fail '找不到安装包中的 Sender。请先完整解压，再运行安装入口。'
 IDENTIFIER=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$SOURCE/Contents/Info.plist")
 [[ "$IDENTIFIER" == com.targetbridge.sender ]] || fail '此应用不是 Sender。'
