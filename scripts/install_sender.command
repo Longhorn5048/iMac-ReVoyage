@@ -6,7 +6,7 @@ SOURCE="${1:-$SCRIPT_DIR/iMac ReVoyage Sender.app}"
 APPLICATIONS_DIR="${REVOYAGE_SENDER_APPLICATIONS_DIR:-$HOME/Applications}"
 # The virtual camera only registers from /Applications. A Sender that was moved
 # there is updated in place; otherwise a second copy would appear at home.
-if [[ -z "${REVOYAGE_SENDER_APPLICATIONS_DIR:-}" && -d "/Applications/iMac ReVoyage Sender.app" &&
+if [[ -z "${REVOYAGE_SENDER_APPLICATIONS_DIR:-}" && -d "/Applications/iMac ReVoyage Sender.app" && -w /Applications &&
       ! -d "$HOME/Applications/iMac ReVoyage Sender.app" ]]; then
     APPLICATIONS_DIR=/Applications
 fi
@@ -100,14 +100,16 @@ watch_trial() {
     echo "$(/bin/date) 已恢复并启动上一版 Sender。"
 }
 
-echo "安装 Sender $VERSION；正在关闭旧 Sender…"
-stop_sender || fail '旧 Sender 尚未退出，请在旧窗口按 Command+Q 后再运行安装入口。'
-
-mkdir -p "$APPLICATIONS_DIR"
+# Stage and verify the copy while the old Sender still shows the picture: a
+# full disk or an unwritable folder must not leave the iMac without a Sender.
+mkdir -p "$APPLICATIONS_DIR" || fail '无法创建安装目录，旧应用未替换。'
 trap 'if [[ -d "$STAGE" ]]; then rm -rf "$STAGE"; fi' EXIT
-ditto "$SOURCE" "$STAGE"
+ditto "$SOURCE" "$STAGE" || fail '无法复制新版，旧应用未替换。'
 xattr -cr "$STAGE"
 codesign --verify --deep --strict "$STAGE" || fail '安装副本校验失败，旧应用未替换。'
+
+echo "安装 Sender $VERSION；正在关闭旧 Sender…"
+stop_sender || fail '旧 Sender 尚未退出，请在旧窗口按 Command+Q 后再运行安装入口。'
 if [[ -e "$DEST" ]]; then
     [[ ! -e "$BACKUP" ]] || rm -rf "$BACKUP"
     mv "$DEST" "$BACKUP"
