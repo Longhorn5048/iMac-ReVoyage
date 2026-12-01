@@ -56,6 +56,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <stdarg.h>
 #include <time.h>
 #include <unistd.h>
@@ -240,6 +241,11 @@ static void tb_receiver_publish_display_state(struct app *a, uint64_t now) {
      * process has no visible window of its own while it waits. */
     CFStringRef address = CFStringCreateWithCString(NULL, a->tb_ip_text[0] ? a->tb_ip_text : a->net_ip_text, kCFStringEncodingUTF8);
     CFStringRef language = CFStringCreateWithCString(NULL, tb_i18n_current_language(), kCFStringEncodingUTF8);
+    /* CFStringCreateWithCString returns NULL for text that is not valid UTF-8
+     * (for example a translation cut mid-character); a NULL dictionary value
+     * or CFRelease(NULL) would crash the Receiver. */
+    if (!line1) line1 = CFSTR("");
+    if (!line2) line2 = CFSTR("");
     if (!address) address = CFSTR("");
     if (!language) language = CFSTR("");
     const void *keys[] = { CFSTR("frameMs"), CFSTR("manualRescue"), CFSTR("debugVisible"), CFSTR("debugLine1"), CFSTR("debugLine2"),
@@ -514,6 +520,19 @@ static void tb_receiver_ensure_settings_dir(void) {
     mkdir(path, 0755);
     snprintf(path, sizeof(path), "%s/Library/Application Support/TargetBridge Receiver", home);
     mkdir(path, 0700);
+}
+
+/* The installer's update trial reads this file's modification time to learn
+ * that the new version really shows the network picture. */
+static void tb_receiver_touch_picture_heartbeat(void) {
+    const char *home = getenv("HOME");
+    if (!home || !*home) return;
+    char path[PATH_MAX];
+    snprintf(path, sizeof(path), "%s/Library/Application Support/TargetBridge Receiver/picture-heartbeat", home);
+    int fd = open(path, O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (fd < 0) return;
+    (void)futimes(fd, NULL);
+    close(fd);
 }
 
 static void tb_receiver_load_language_preference(char *dest, size_t size) {
@@ -851,9 +870,16 @@ static int tb_receiver_get_clipboard_text(char *dest, size_t size) {
     return 1;
 }
 
+/* Reset when a client leaves so the next one receives the current text. */
+static long tb_clipboard_change_seen = -1;
 static void tb_receiver_send_clipboard_if_changed(struct app *a) {
     if (!a || strcmp(a->input_control_mode, "receiverMaster") != 0 || a->client_fd < 0) return;
 
+    /* Reading the text starts a pbpaste process; do that only after the
+     * clipboard really changed, not ten times a second on the render loop. */
+    const long change_count = tb_pasteboard_change_count();
+    if (change_count == tb_clipboard_change_seen) return;
+    tb_clipboard_change_seen = change_count;
     char text[4096];
     if (!tb_receiver_get_clipboard_text(text, sizeof(text))) return;
     if (strcmp(text, a->last_clipboard_text) == 0) return;
@@ -2458,6 +2484,7 @@ static void close_client(struct app *a) {
     tb_disp_set_cursor(a->disp, 0, 0, 1, 1, 0, 0);
     tb_refresh_idle_localized_strings(a);
     a->last_clipboard_text[0] = '\0';
+    tb_clipboard_change_seen = -1;
     tb_parser_free(&a->parser);
     tb_parser_init(&a->parser, on_packet, a);
     tb_dec_reset(a->dec);   /* fresh decoder for next session */
@@ -2842,6 +2869,8 @@ int main(int argc, char **argv) {
             a.last_fps_count   = a.frames;
             a.last_fps_tick_ms = t;
             if (df > 0) fprintf(stderr, "[main] %llu fps\n", (unsigned long long)df);
+            if (a.have_video_frame && t >= a.last_video_frame_ms && t - a.last_video_frame_ms < 2000 &&
+                !a.manual_rescue && !a.display_health.rescue_locked) tb_receiver_touch_picture_heartbeat();
         }
 
         /* Yield when idle or when a nonblocking active socket had no data,

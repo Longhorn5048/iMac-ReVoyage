@@ -1,6 +1,66 @@
 import CryptoKit
 import Foundation
 
+/// Sender half of the update trial. While the iMac reports a picture, the
+/// Sender rewrites a heartbeat file holding that iMac's address. The Sender
+/// installer reads it to decide whether to run a trial, where to reconnect,
+/// and whether the new Sender got the picture back.
+enum TBSenderUpdateTrial {
+    static var supportDirectory: URL {
+        (FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support", isDirectory: true))
+            .appendingPathComponent("TargetBridge", isDirectory: true)
+    }
+    static var heartbeatURL: URL { supportDirectory.appendingPathComponent("picture-heartbeat") }
+
+    /// File content: "<iMac address> <1-based session number>".
+    static func notePicture(receiver: String, session: Int, at url: URL = heartbeatURL) {
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? Data("\(receiver) \(session)".utf8).write(to: url, options: .atomic)
+    }
+
+    /// Unpacks the distribution ZIP and starts its Sender installer, which
+    /// quits this app, installs the new one and watches the trial.
+    /// `trialTarget` ("<address> <session>") pins the trial to the iMac that was
+    /// just updated instead of whichever session wrote the heartbeat last.
+    static func launchInstaller(package: URL, trialTarget: String? = nil) throws {
+        let files = FileManager.default
+        let updates = supportDirectory.appendingPathComponent("Updates", isDirectory: true)
+        try? files.removeItem(at: updates)
+        let work = updates.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try files.createDirectory(at: work, withIntermediateDirectories: true)
+        let unpack = Process()
+        unpack.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+        unpack.arguments = ["-x", "-k", package.path, work.path]
+        try unpack.run()
+        unpack.waitUntilExit()
+        let sender = work.appendingPathComponent("Sender", isDirectory: true)
+        let script = sender.appendingPathComponent("安装 Sender.command")
+        guard unpack.terminationStatus == 0, files.isReadableFile(atPath: script.path),
+              files.fileExists(atPath: sender.appendingPathComponent("iMac ReVoyage Sender.app").path) else {
+            throw TBReceiverUpdateProtocol.Failure.invalidPackage
+        }
+        let logs = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Logs", isDirectory: true)
+        try? files.createDirectory(at: logs, withIntermediateDirectories: true)
+        let log = logs.appendingPathComponent("iMac ReVoyage Sender-install.log")
+        files.createFile(atPath: log.path, contents: nil)
+        let installer = Process()
+        installer.executableURL = URL(fileURLWithPath: "/bin/zsh")
+        installer.arguments = [script.path]
+        installer.standardInput = FileHandle.nullDevice
+        if let trialTarget {
+            var environment = ProcessInfo.processInfo.environment
+            environment["REVOYAGE_SENDER_TRIAL_TARGET"] = trialTarget
+            installer.environment = environment
+        }
+        if let output = FileHandle(forWritingAtPath: log.path) {
+            installer.standardOutput = output
+            installer.standardError = output
+        }
+        try installer.run()
+    }
+}
+
 enum TBReceiverUpdateProtocol {
     static let port: UInt16 = 54324
     static let maximumPackageBytes = 96 * 1024 * 1024
@@ -28,8 +88,10 @@ enum TBReceiverUpdateProtocol {
             guard read == size else { throw Failure.invalidPackage }
             return Package(url: url, size: size, sha256: hash.finalize().map { String(format: "%02x", $0) }.joined())
         }
-        func header(host: String, requestID: UUID) -> Data {
-            Data("POST /update HTTP/1.1\r\nHost: \(host)\r\nContent-Length: \(size)\r\nX-ReVoyage-SHA256: \(sha256)\r\nX-ReVoyage-Request-ID: \(requestID.uuidString)\r\nConnection: close\r\n\r\n".utf8)
+        /// `trial`: this Sender was showing a picture on that iMac, so the iMac
+        /// keeps the new version only if the picture comes back.
+        func header(host: String, requestID: UUID, trial: Bool = false) -> Data {
+            Data("POST /update HTTP/1.1\r\nHost: \(host)\r\nContent-Length: \(size)\r\nX-ReVoyage-SHA256: \(sha256)\r\nX-ReVoyage-Request-ID: \(requestID.uuidString)\r\n\(trial ? "X-ReVoyage-Trial: 1\r\n" : "")Connection: close\r\n\r\n".utf8)
         }
     }
 
@@ -42,7 +104,7 @@ enum TBReceiverUpdateProtocol {
         let receiverBuild: String?
         let receiverID: String?
         var isValid: Bool {
-            self.protocol == 1 && ["idle", "receiving", "validating", "installing", "completed", "failed"].contains(phase)
+            self.protocol == 1 && ["idle", "receiving", "validating", "installing", "verifying", "completed", "failed"].contains(phase)
                 && progress.isFinite && (0...1).contains(progress)
                 && (phase == "idle" || requestID.flatMap(UUID.init(uuidString:)) != nil)
         }

@@ -9,6 +9,7 @@
 #import "../TargetBridge-Shared/ReceiverDebug.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <spawn.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -45,9 +46,14 @@ static NSString *RVShellText(NSString *key, BOOL chinese) {
             @"manual_rescue": @[@"Manual Rescue: waiting for HDMI/UVC input… (R returns to the stream)",
                                 @"手动 Rescue：等待 HDMI/UVC 输入…（R 返回串流）"],
             @"address": @[@"Connect from Sender: %@", @"在 Sender 中连接：%@"],
-            @"hint": @[@"R: HDMI Rescue  ·  P: permissions  ·  Esc twice: iMac desktop",
-                       @"R 切换 HDMI Rescue  ·  P 权限设置  ·  连按两次 Esc 返回 iMac 桌面"],
+            @"hint": @[@"R: HDMI Rescue  ·  P: permissions  ·  U twice: previous version  ·  Esc twice: iMac desktop",
+                       @"R 切换 HDMI Rescue  ·  P 权限设置  ·  连按两次 U 恢复上一版  ·  连按两次 Esc 返回 iMac 桌面"],
             @"exit_confirm": @[@"Press Esc again for the iMac desktop", @"再按一次 Esc 返回 iMac 桌面"],
+            @"restore_confirm": @[@"Press U again to restore the previous ReVoyage version", @"再按一次 U 恢复上一版 ReVoyage"],
+            @"restore_missing": @[@"No previous ReVoyage version to restore", @"没有可恢复的上一版 ReVoyage"],
+            @"restore_busy": @[@"An update is still being installed or verified; try again in a few minutes",
+                               @"更新仍在安装或验证中，请几分钟后再试"],
+            @"restore_started": @[@"Restoring the previous ReVoyage version…", @"正在恢复上一版 ReVoyage…"],
             @"toast_rescue": @[@"HDMI Rescue", @"HDMI Rescue"],
             @"toast_network": @[@"Network stream", @"网络串流"],
             @"permissions_missing": @[@"Missing permissions: %@  (press P)", @"缺少权限：%@（按 P 处理）"],
@@ -69,6 +75,7 @@ static NSString * const RVNoSignalStandbyKey = @"NoSignalDisplayOffSeconds";
 @interface RescueWindow : NSWindow
 @property(nonatomic, copy) void (^onEscape)(void);
 @property(nonatomic, copy) void (^onPermissions)(void);
+@property(nonatomic, copy) void (^onRestorePrevious)(void);
 @property(nonatomic, copy) void (^onShortcut)(unsigned int);
 @property(nonatomic) unsigned int shortcutHeld;
 @end
@@ -86,6 +93,7 @@ static NSString * const RVNoSignalStandbyKey = @"NoSignalDisplayOffSeconds";
         (NSEventModifierFlagCommand | NSEventModifierFlagOption | NSEventModifierFlagControl)) != 0;
     if (event.keyCode == 53 && self.onEscape) { if (!event.isARepeat) self.onEscape(); }
     else if (event.keyCode == 35 && !modified && self.onPermissions) { if (!event.isARepeat) self.onPermissions(); }
+    else if (event.keyCode == 32 && !modified && self.onRestorePrevious) { if (!event.isARepeat) self.onRestorePrevious(); }
     else [super keyDown:event];
 }
 - (void)keyUp:(NSEvent *)event {
@@ -133,6 +141,8 @@ static NSString * const RVNoSignalStandbyKey = @"NoSignalDisplayOffSeconds";
 @property(nonatomic, strong) NSArray<NSTextField *> *debugLines;
 @property(nonatomic) enum rv_shell_view shellView;
 @property(nonatomic) uint64_t exitArmedMs;
+@property(nonatomic) uint64_t restoreArmedMs;
+@property(nonatomic) BOOL restoreStarted;
 @property(nonatomic) uint64_t noSignalSinceMs;
 @property(nonatomic) uint64_t presentationGeneration;
 @property(nonatomic) uint64_t toastGeneration;
@@ -186,6 +196,7 @@ static NSString * const RVNoSignalStandbyKey = @"NoSignalDisplayOffSeconds";
         [controller updateVideoPresentation:controller.showingVideo];
     };
     self.window.onPermissions = ^{ [weakSelf openPermissionSettings:nil]; };
+    self.window.onRestorePrevious = ^{ [weakSelf restorePreviousVersionPressed]; };
     self.window.onShortcut = ^(unsigned int action) {
         NSString *name = action == RV_RECEIVER_SHORTCUT_DEBUG ? @RV_RECEIVER_DEBUG_TOGGLE_NOTIFICATION : @RV_RECEIVER_RESCUE_TOGGLE_NOTIFICATION;
         [[NSDistributedNotificationCenter defaultCenter] postNotificationName:name object:nil userInfo:nil deliverImmediately:YES];
@@ -570,6 +581,59 @@ static NSString * const RVNoSignalStandbyKey = @"NoSignalDisplayOffSeconds";
         [NSApp activateIgnoringOtherApps:YES];
         [self.window makeKeyAndOrderFront:nil];
     }
+}
+
+/* Keyboard-only way back after an update that shows no picture. Runs the
+ * installed installer against the version it kept from before the update. */
+- (void)restorePreviousVersionPressed {
+    if (!self.hdmiFullscreen || self.restoreStarted) return;
+    NSString *apps = NSBundle.mainBundle.bundlePath.stringByDeletingLastPathComponent;
+    NSString *installer = [apps stringByAppendingPathComponent:
+        @"iMac ReVoyage Receiver.app/Contents/Resources/install_receiver.command"];
+    NSFileManager *files = NSFileManager.defaultManager;
+    if (![files fileExistsAtPath:[apps stringByAppendingPathComponent:@".previous/iMac ReVoyage Receiver.app"]] ||
+        ![files isReadableFileAtPath:installer]) {
+        [self showToast:[self text:@"restore_missing"]];
+        return;
+    }
+    /* Another install (an update on trial restores itself) owns the apps right now. */
+    for (NSString *entry in [files contentsOfDirectoryAtPath:apps error:nil]) {
+        NSDate *changed = [files attributesOfItemAtPath:[apps stringByAppendingPathComponent:entry] error:nil].fileModificationDate;
+        if ([entry hasPrefix:@".install."] && changed && -changed.timeIntervalSinceNow < 600) {
+            [self showToast:[self text:@"restore_busy"]];
+            return;
+        }
+    }
+    uint64_t armed = self.restoreArmedMs;
+    const BOOL confirmed = rv_shell_exit_press(&armed, RVMonotonicMilliseconds());
+    self.restoreArmedMs = armed;
+    if (!confirmed) { [self showToast:[self text:@"restore_confirm"]]; return; }
+    /* The installer replaces the Receiver app, so it must run from a copy. */
+    NSString *copy = [NSTemporaryDirectory() stringByAppendingPathComponent:@"revoyage-restore-previous.command"];
+    [files removeItemAtPath:copy error:nil];
+    if (![files copyItemAtPath:installer toPath:copy error:nil]) { [self showToast:[self text:@"restore_missing"]]; return; }
+    NSString *logs = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Logs/iMac ReVoyage"];
+    [files createDirectoryAtPath:logs withIntermediateDirectories:YES attributes:nil error:nil];
+    NSString *log = [logs stringByAppendingPathComponent:@"restore-previous.log"];
+    posix_spawn_file_actions_t actions;
+    posix_spawnattr_t attributes;
+    posix_spawn_file_actions_init(&actions);
+    posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
+    posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, log.fileSystemRepresentation, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    posix_spawn_file_actions_adddup2(&actions, STDOUT_FILENO, STDERR_FILENO);
+    posix_spawnattr_init(&attributes);
+    /* Own process group: the installer restarts this agent, and launchd
+     * would otherwise take the installer down with it. */
+    posix_spawnattr_setpgroup(&attributes, 0);
+    posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT);
+    pid_t pid = 0;
+    char *argv[] = { "/bin/zsh", (char *)copy.fileSystemRepresentation, "--restore-previous", NULL };
+    const int result = posix_spawn(&pid, argv[0], &actions, &attributes, argv, environ);
+    posix_spawn_file_actions_destroy(&actions);
+    posix_spawnattr_destroy(&attributes);
+    self.restoreStarted = result == 0;
+    [self showToast:[self text:result == 0 ? @"restore_started" : @"restore_missing"]];
+    NSLog(@"Restore previous version: %@ (%d)", result == 0 ? @"started" : @"failed to start", result);
 }
 
 - (void)showHDMIFullscreen:(id)sender {

@@ -25,7 +25,8 @@ struct TBReceiverUpdateView: View {
             }
             TextField(text("receiver"), text: $host).textFieldStyle(.roundedBorder).disabled(updater.isBusy)
             HStack {
-                Button(text("action"), action: choosePackage).buttonStyle(.borderedProminent)
+                Button(text("action_both")) { choosePackage(alsoSender: true) }.buttonStyle(.borderedProminent)
+                Button(text("action")) { choosePackage(alsoSender: false) }.buttonStyle(.bordered)
                 Button(text("check")) {
                     updater.checkStatus(host: host.trimmingCharacters(in: .whitespacesAndNewlines),
                         localIP: service.wiredLocalIP(forReceiver: host))
@@ -49,14 +50,14 @@ struct TBReceiverUpdateView: View {
     }
     private func text(_ key: String) -> String { TBDisplaySenderL10n.text("sender.receiver_update." + key, language) }
     private var errorText: String {
-        let known = ["unavailable", "wired_required", "invalid_package", "invalid_archive", "incompatible_package", "transfer_failed", "installation_failed", "interrupted", "result_unknown", "busy", "invalid_request"]
+        let known = ["unavailable", "wired_required", "invalid_package", "invalid_archive", "incompatible_package", "transfer_failed", "installation_failed", "interrupted", "result_unknown", "busy", "invalid_request", "no_picture", "sender_update_failed"]
         return text(known.contains(updater.errorCode) ? updater.errorCode : "installation_failed")
     }
-    private func choosePackage() {
+    private func choosePackage(alsoSender: Bool) {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.zip]; panel.allowsMultipleSelection = false; panel.canChooseDirectories = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
         let host = host.trimmingCharacters(in: .whitespacesAndNewlines)
-        updater.update(packageURL: url, host: host, localIP: service.wiredLocalIP(forReceiver: host), service: service)
+        updater.update(packageURL: url, host: host, localIP: service.wiredLocalIP(forReceiver: host), service: service, alsoSender: alsoSender)
     }
 }

@@ -82,6 +82,7 @@ class UpdaterTests(unittest.TestCase):
         self.environment = {**os.environ, "PATH":str(self.fakebin)+":"+os.environ["PATH"],
                             "REVOYAGE_TEST_SERVICE_MARKER":str(self.base / "service-called"),
                             "REVOYAGE_FORBIDDEN_INSTALLER_MARKER":str(self.base / "uploaded-installer-called"),
+                            "REVOYAGE_TRIAL_SECONDS":"3", "REVOYAGE_TRIAL_HOLD_SECONDS":"1",
                             "ASAN_OPTIONS":"detect_leaks=0"}
         self.start()
 
@@ -117,11 +118,13 @@ class UpdaterTests(unittest.TestCase):
         client.close()
         return value
 
-    def upload(self, body, sha=None):
+    def upload(self, body, sha=None, trial=False):
         request = str(uuid.uuid4())
         client = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
-        client.request("POST", "/update", body, {"X-ReVoyage-SHA256":sha or hashlib.sha256(body).hexdigest(),
-                                                "X-ReVoyage-Request-ID":request})
+        headers = {"X-ReVoyage-SHA256":sha or hashlib.sha256(body).hexdigest(), "X-ReVoyage-Request-ID":request}
+        if trial:
+            headers["X-ReVoyage-Trial"] = "1"
+        client.request("POST", "/update", body, headers)
         response = client.getresponse()
         code, value = response.status, json.loads(response.read())
         client.close()
@@ -159,6 +162,50 @@ class UpdaterTests(unittest.TestCase):
         self.stop(); self.start()
         self.assertEqual(self.status()["requestID"], request)
         self.assertEqual(self.status()["phase"], "completed")
+
+    def wait_verifying(self, request):
+        deadline = time.monotonic()+15
+        while time.monotonic()<deadline:
+            value = self.status()
+            if value.get("requestID")==request and value["phase"] != "installing" and value["phase"] != "validating":
+                return value["phase"]
+            time.sleep(.05)
+        self.fail("Never verifying: " + json.dumps(self.status()))
+
+    def test_trial_without_picture_restores_previous_install(self):
+        code, _, request = self.upload(self.valid, trial=True)
+        self.assertEqual(code, 202)
+        self.assertEqual(self.wait_verifying(request), "verifying")
+        value = self.wait_result(request)
+        self.assertEqual((value["phase"], value["error"]), ("failed", "no_picture"))
+        self.assert_old_install()
+        support = self.home / "Library/Application Support/TargetBridge Receiver"
+        self.assertFalse((support / "Updates/verifying").exists())
+        self.assertFalse((self.apps / ".previous").exists())
+
+    def test_trial_completes_once_the_receiver_reports_a_picture(self):
+        support = self.home / "Library/Application Support/TargetBridge Receiver"
+        support.mkdir(parents=True, exist_ok=True)
+        heartbeat = support / "picture-heartbeat"
+        heartbeat.write_text("")
+        stale = time.time() - 60
+        os.utime(heartbeat, (stale, stale))
+        self.environment["REVOYAGE_TRIAL_SECONDS"] = "12"
+        self.stop(); self.start()
+        code, _, request = self.upload(self.valid, trial=True)
+        self.assertEqual(code, 202)
+        self.assertEqual(self.wait_verifying(request), "verifying")
+        deadline = time.monotonic()+12
+        value = self.status()
+        while value["phase"] == "verifying" and time.monotonic() < deadline:
+            heartbeat.touch()
+            time.sleep(.2)
+            value = self.status()
+        value = self.wait_result(request)
+        self.assertEqual(value["phase"], "completed", str(value))
+        self.assertEqual(value["receiverBuild"], "fixture-new")
+        self.assertEqual((self.apps / ".previous/iMac ReVoyage Receiver.app/old").read_text(), "Receiver")
+        self.assertFalse((support / "Updates/verifying").exists())
 
     def test_checksum_mismatch_cannot_touch_installation(self):
         code, value, request = self.upload(self.valid, "0"*64)
