@@ -870,15 +870,16 @@ static int tb_receiver_get_clipboard_text(char *dest, size_t size) {
     return 1;
 }
 
+/* Reset when a client leaves so the next one receives the current text. */
+static long tb_clipboard_change_seen = -1;
 static void tb_receiver_send_clipboard_if_changed(struct app *a) {
     if (!a || strcmp(a->input_control_mode, "receiverMaster") != 0 || a->client_fd < 0) return;
 
     /* Reading the text starts a pbpaste process; do that only after the
      * clipboard really changed, not ten times a second on the render loop. */
-    static long last_change_count = -1;
     const long change_count = tb_pasteboard_change_count();
-    if (change_count == last_change_count) return;
-    last_change_count = change_count;
+    if (change_count == tb_clipboard_change_seen) return;
+    tb_clipboard_change_seen = change_count;
     char text[4096];
     if (!tb_receiver_get_clipboard_text(text, sizeof(text))) return;
     if (strcmp(text, a->last_clipboard_text) == 0) return;
@@ -2483,6 +2484,7 @@ static void close_client(struct app *a) {
     tb_disp_set_cursor(a->disp, 0, 0, 1, 1, 0, 0);
     tb_refresh_idle_localized_strings(a);
     a->last_clipboard_text[0] = '\0';
+    tb_clipboard_change_seen = -1;
     tb_parser_free(&a->parser);
     tb_parser_init(&a->parser, on_packet, a);
     tb_dec_reset(a->dec);   /* fresh decoder for next session */
