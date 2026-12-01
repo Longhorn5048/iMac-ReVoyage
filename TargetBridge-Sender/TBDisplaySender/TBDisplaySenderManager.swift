@@ -833,14 +833,26 @@ final class TBDisplaySenderService: ObservableObject {
         sessions.forEach { $0.updateInputControlMode() }
     }
 
+    private struct InputRelayTarget: Equatable {
+        let session: UUID
+        let gestureMode: TBInputGestureMode
+    }
+    private var inputRelayTarget: InputRelayTarget?
+
     private func updateInputRelayController() {
         guard inputDockstationAvailable,
               let session = sessions.first(where: { $0.inputControlRole == .senderMaster })
         else {
+            inputRelayTarget = nil
             inputRelayController.stop()
             return
         }
 
+        // Runs on every published session change (several per second while
+        // streaming); reinstalling the event monitors each time is wasted work.
+        let target = InputRelayTarget(session: session.id, gestureMode: session.inputGestureMode)
+        guard target != inputRelayTarget else { return }
+        inputRelayTarget = target
         inputRelayController.start(
             gestureMode: session.inputGestureMode,
             handler: { [weak self] relayEvent in

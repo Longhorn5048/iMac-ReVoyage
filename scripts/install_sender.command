@@ -4,6 +4,12 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 SOURCE="${1:-$SCRIPT_DIR/iMac ReVoyage Sender.app}"
 APPLICATIONS_DIR="${REVOYAGE_SENDER_APPLICATIONS_DIR:-$HOME/Applications}"
+# The virtual camera only registers from /Applications. A Sender that was moved
+# there is updated in place; otherwise a second copy would appear at home.
+if [[ -z "${REVOYAGE_SENDER_APPLICATIONS_DIR:-}" && -d "/Applications/iMac ReVoyage Sender.app" &&
+      ! -d "$HOME/Applications/iMac ReVoyage Sender.app" ]]; then
+    APPLICATIONS_DIR=/Applications
+fi
 DEST="$APPLICATIONS_DIR/iMac ReVoyage Sender.app"
 STAGE="$APPLICATIONS_DIR/.ReVoyage-Sender-install-$$.app"
 BACKUP="$APPLICATIONS_DIR/.ReVoyage-Sender-previous.app.backup"

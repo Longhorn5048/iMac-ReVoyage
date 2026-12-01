@@ -2714,8 +2714,13 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
         return source
     }
 
+    private var lastLoggedInjectionTrusted: Bool?
+    /// Runs for every injected mouse move, so it writes only when the permission
+    /// state changes; one line per event would grow the log file without bound.
     private func logLocalInputInjectionStateIfNeeded(context: String) {
         let trusted = AXIsProcessTrusted()
+        guard trusted != lastLoggedInjectionTrusted else { return }
+        lastLoggedInjectionTrusted = trusted
         TBInputDebugLog.log("sender input injection state trusted=\(trusted) context=\(context)")
     }
 
@@ -2865,7 +2870,8 @@ final class TBDisplaySenderSession: NSObject, ObservableObject, Identifiable, @u
     }
 
     private func applyIncomingInputEvent(_ event: TBMonitorInputEvent) {
-        TBInputDebugLog.log("sender applying incoming event kind=\(event.kind)")
+        // The caller already logs a sample of events; logging each one here
+        // wrote to the debug file for every mouse move.
         switch event.kind {
         case "move":
             postLocalMouseMove(dx: event.dx ?? 0, dy: event.dy ?? 0)

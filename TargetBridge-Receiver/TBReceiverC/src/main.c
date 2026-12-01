@@ -241,6 +241,11 @@ static void tb_receiver_publish_display_state(struct app *a, uint64_t now) {
      * process has no visible window of its own while it waits. */
     CFStringRef address = CFStringCreateWithCString(NULL, a->tb_ip_text[0] ? a->tb_ip_text : a->net_ip_text, kCFStringEncodingUTF8);
     CFStringRef language = CFStringCreateWithCString(NULL, tb_i18n_current_language(), kCFStringEncodingUTF8);
+    /* CFStringCreateWithCString returns NULL for text that is not valid UTF-8
+     * (for example a translation cut mid-character); a NULL dictionary value
+     * or CFRelease(NULL) would crash the Receiver. */
+    if (!line1) line1 = CFSTR("");
+    if (!line2) line2 = CFSTR("");
     if (!address) address = CFSTR("");
     if (!language) language = CFSTR("");
     const void *keys[] = { CFSTR("frameMs"), CFSTR("manualRescue"), CFSTR("debugVisible"), CFSTR("debugLine1"), CFSTR("debugLine2"),
@@ -868,6 +873,12 @@ static int tb_receiver_get_clipboard_text(char *dest, size_t size) {
 static void tb_receiver_send_clipboard_if_changed(struct app *a) {
     if (!a || strcmp(a->input_control_mode, "receiverMaster") != 0 || a->client_fd < 0) return;
 
+    /* Reading the text starts a pbpaste process; do that only after the
+     * clipboard really changed, not ten times a second on the render loop. */
+    static long last_change_count = -1;
+    const long change_count = tb_pasteboard_change_count();
+    if (change_count == last_change_count) return;
+    last_change_count = change_count;
     char text[4096];
     if (!tb_receiver_get_clipboard_text(text, sizeof(text))) return;
     if (strcmp(text, a->last_clipboard_text) == 0) return;

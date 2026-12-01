@@ -64,6 +64,7 @@ static NSArray *plan(NSString *home, BOOL sender, NSString *currentApp, BOOL tes
     add(entries, home, sender ? @"Library/Application Support/TargetBridge" : @"Library/Application Support/TargetBridge Receiver", @"tree");
     if (sender) {
         NSString *root = test ? [home stringByAppendingPathComponent:@"System"] : @"/";
+        add(entries, root, @"Applications/.ReVoyage-Sender-previous.app.backup", @"app");
         add(entries, root, @"Library/Audio/Plug-Ins/HAL/ReVoyageMicrophone.driver", @"driver");
         add(entries, root, @"Library/Audio/Plug-Ins/HAL/ReVoyageSpeaker.driver", @"driver");
     }
