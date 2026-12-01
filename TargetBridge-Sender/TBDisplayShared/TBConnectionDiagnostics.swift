@@ -181,6 +181,9 @@ enum TBWiredConnection {
     static func dial(host: String, localIP: String? = nil) throws -> (NWEndpoint.Host, NWParameters) {
         let link = try select(host: host, localIP: localIP, links: currentLinks())
         let tcp = NWProtocolTCP.Options(); tcp.noDelay = true
+        // The storage monitor only listens. Without keepalive it would show a
+        // stale volume list forever after the iMac restarts or loses power.
+        tcp.enableKeepalive = true; tcp.keepaliveIdle = 10; tcp.keepaliveInterval = 5; tcp.keepaliveCount = 3
         let parameters = NWParameters(tls: nil, tcp: tcp)
         parameters.prohibitedInterfaceTypes = [.wifi, .cellular, .loopback]
         parameters.requiredLocalEndpoint = .hostPort(host: NWEndpoint.Host(link.ip), port: .any)

@@ -18,4 +18,7 @@ void tb_window_use_srgb(void);
 /* Strict JSON numeric validation; invalid input never changes backlight. */
 int tb_receiver_parse_brightness(const unsigned char *bytes, size_t len, double *level);
 
+/* Changes whenever the iMac clipboard does; cheap enough to poll. */
+long tb_pasteboard_change_count(void);
+
 #endif

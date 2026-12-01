@@ -3,6 +3,7 @@
 #import <sys/socket.h>
 #import <sys/stat.h>
 #import <netinet/in.h>
+#import <netinet/tcp.h>
 #import <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -151,6 +152,15 @@ static int send_snapshot(int fd, char **previous_json) {
     return 1;
 }
 
+/* The Sender never writes after authenticating, so a readable socket with no
+ * data means it closed. Without this check an unchanged volume list never
+ * touches the socket and a departed Sender blocks every later connection. */
+static int peer_alive(int fd) {
+    char byte;
+    ssize_t received = recv(fd, &byte, 1, MSG_PEEK | MSG_DONTWAIT);
+    return received > 0 || (received < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR));
+}
+
 static void serve_client(int client_fd, const char key[65]) {
     struct timeval timeout = {.tv_sec = 5, .tv_usec = 0};
     setsockopt(client_fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
@@ -158,6 +168,12 @@ static void serve_client(int client_fd, const char key[65]) {
     setsockopt(client_fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
     int no_sigpipe = 1;
     setsockopt(client_fd, SOL_SOCKET, SO_NOSIGPIPE, &no_sigpipe, sizeof(no_sigpipe));
+    /* A sleeping or unplugged Sender sends no FIN; keepalive errors the socket. */
+    int keepalive = 1, keep_idle = 10, keep_interval = 5, keep_count = 2;
+    setsockopt(client_fd, SOL_SOCKET, SO_KEEPALIVE, &keepalive, sizeof(keepalive));
+    setsockopt(client_fd, IPPROTO_TCP, TCP_KEEPALIVE, &keep_idle, sizeof(keep_idle));
+    setsockopt(client_fd, IPPROTO_TCP, TCP_KEEPINTVL, &keep_interval, sizeof(keep_interval));
+    setsockopt(client_fd, IPPROTO_TCP, TCP_KEEPCNT, &keep_count, sizeof(keep_count));
 
     if (!authenticate_client(client_fd, key)) {
         fprintf(stderr, "[storage-watcher] rejected unauthenticated client\n");
@@ -167,7 +183,12 @@ static void serve_client(int client_fd, const char key[65]) {
     char *previous_json = NULL;
     while (gRunning) {
         if (!send_snapshot(client_fd, &previous_json)) break;
-        for (int second = 0; second < 5 && gRunning; second++) sleep(1);
+        int alive = 1;
+        for (int second = 0; second < 5 && gRunning && alive; second++) {
+            sleep(1);
+            alive = peer_alive(client_fd);
+        }
+        if (!alive) break;
     }
     free(previous_json);
     fprintf(stderr, "[storage-watcher] Sender connection closed\n");

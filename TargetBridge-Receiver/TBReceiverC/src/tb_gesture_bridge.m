@@ -55,7 +55,9 @@ int tb_window_on_active_space(void *sdl_window) {
      * so — unlike keyboard focus — it stays correct even when the receiver app
      * remains the active application on another Space. */
     (void)sdl_window;
-
+    /* Called for every forwarded input event from a loop without its own
+     * autorelease pool; without this each call would keep its window array. */
+    @autoreleasepool {
     NSWindow *content = nil;
     CGFloat best_area = 0.0;
     NSArray<NSWindow *> *windows = [NSApp windows];
@@ -82,6 +84,7 @@ int tb_window_on_active_space(void *sdl_window) {
                 (unsigned long)windows.count);
     }
     return on_active;
+    }
 }
 
 static void tb_layer_use_srgb(NSView *view, CGColorSpaceRef srgb) {
@@ -206,5 +209,11 @@ int tb_receiver_parse_brightness(const unsigned char *bytes, size_t len, double 
         double result = [number doubleValue];
         if (!isfinite(result) || result < 0 || result > 1) return 0;
         *level = result; return 1;
+    }
+}
+
+long tb_pasteboard_change_count(void) {
+    @autoreleasepool {
+        return (long)NSPasteboard.generalPasteboard.changeCount;
     }
 }

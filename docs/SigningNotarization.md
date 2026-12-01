@@ -12,7 +12,7 @@ ad-hoc 签名的 Sender 可以投屏，但 macOS 不会注册其中的虚拟摄�
 | --- | --- |
 | `REVOYAGE_TEAM_ID` | 10 位 Team ID。构建时写入应用和虚拟设备，签名时校验一致。 |
 | `REVOYAGE_SIGN_IDENTITY` | `Developer ID Application: 姓名 (TEAMID)`。不设置或为 `-` 时为 ad-hoc。 |
-| `REVOYAGE_PROVISIONING_PROFILE` | 可选。Developer ID 描述文件路径，签名前嵌入应用。 |
+| `REVOYAGE_PROVISIONING_PROFILE` | Developer ID 签名时必填。描述文件路径，签名前嵌入应用；主应用带有受限的系统扩展 entitlement，缺少匹配的描述文件时 macOS 会拒绝启动它。确认无需描述文件时可设 `REVOYAGE_ALLOW_NO_PROFILE=1` 跳过检查。 |
 | `REVOYAGE_NOTARY_PROFILE` | `notarytool` 的钥匙串配置名，仅 `scripts/notarize.sh` 使用。 |
 
 密码和 App 专用密码不经过这些脚本，只存放在钥匙串里。
@@ -43,6 +43,18 @@ ad-hoc 签名的 Sender 可以投屏，但 macOS 不会注册其中的虚拟摄�
    REVOYAGE_NOTARY_PROFILE=revoyage-notary REVOYAGE_STAPLE=build/TargetBridge.app \
      scripts/notarize.sh build/Sender.zip
    ```
+
+## 发给用户的安装包
+
+`scripts/build_distribution.sh` 会再次调用 `sign_sender_app.sh`，包内 Sender 的签名与第 2 步的 `build/TargetBridge.app` 不是同一份。要分发安装包时，设置同样的环境变量运行 `scripts/build_distribution.sh`，然后公证最终的 ZIP（ZIP 不能装订，首次启动时联网校验）：
+
+```sh
+REVOYAGE_NOTARY_PROFILE=revoyage-notary scripts/notarize.sh build/iMac-ReVoyage-Preview.zip
+```
+
+公证前先在签名的那台 Mac 上直接启动一次签好的 Sender，确认能打开；打不开说明描述文件或 entitlement 不匹配，这样的包不要装到没有备用显示器的 Mac 上。
+
+虚拟摄像头只能从 `/Applications` 注册，而安装入口默认装到 `~/Applications`。需要摄像头时把 Sender 移到 `/Applications` 一次；之后安装入口会就地更新那一份。
 
 ## 拿到账号后需要确认的事
 

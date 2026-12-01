@@ -24,7 +24,14 @@ if [ "$IDENTITY" != "-" ]; then
   trap 'rm -f "$APP_ENTITLEMENTS"' EXIT HUP INT TERM
   sed "s/\$(TeamIdentifierPrefix)/$TEAM./g" \
     "$(dirname "$0")/../TargetBridge-Sender/TargetBridgeSupport/Sender.entitlements" > "$APP_ENTITLEMENTS"
+  # The system-extension entitlement is restricted: without a matching
+  # profile macOS refuses to launch the signed app at all.
+  if [ -z "${REVOYAGE_PROVISIONING_PROFILE:-}" ] && [ "${REVOYAGE_ALLOW_NO_PROFILE:-0}" != 1 ]; then
+    echo "REVOYAGE_PROVISIONING_PROFILE is required for Developer ID signing (set REVOYAGE_ALLOW_NO_PROFILE=1 to override)." >&2
+    exit 64
+  fi
   if [ -n "${REVOYAGE_PROVISIONING_PROFILE:-}" ]; then
+    [ -f "$REVOYAGE_PROVISIONING_PROFILE" ] || { echo "Provisioning profile not found." >&2; exit 66; }
     cp "$REVOYAGE_PROVISIONING_PROFILE" "$APP/Contents/embedded.provisionprofile"
   fi
   CAMERA="$APP/Contents/Library/SystemExtensions/com.targetbridge.sender.camera.systemextension"
