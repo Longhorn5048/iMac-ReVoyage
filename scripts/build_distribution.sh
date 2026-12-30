@@ -35,11 +35,18 @@ cp "$ROOT/scripts/install_speaker.command" "$STAGE/Sender/安装 iMac 扬声器.
 mkdir -p "$STAGE/docs"
 cp "$ROOT/docs/ClarityVolumeFix-2026-10-09.md" "$STAGE/docs/"
 cp "$ROOT/docs/AudioThemeFix-2026-10-09.md" "$STAGE/docs/"
+cp "$ROOT/docs/ReceiverWakeFix-2026-10-10.md" "$STAGE/docs/"
+cp "$ROOT/docs/Gigabit1080p60-Trial-2026-10-10.md" "$STAGE/docs/"
+cp "$ROOT/docs/RGB444-Alpha-2026-10-11.md" "$STAGE/docs/"
+cp "$ROOT/docs/Hybrid1080p60-Trial-2026-10-11.md" "$STAGE/docs/"
 cp "$ROOT/docs/QuickStart-ZH.md" "$ROOT/docs/Compatibility.md" "$ROOT/docs/Optimization-2026-10-05.md" "$ROOT/docs/Testing.md" "$ROOT/docs/HardwareAcceptance.md" "$ROOT/docs/SenderSleepSync-2026-10-08.md" "$ROOT/docs/ReceiverDebug-2026-10-08.md" "$ROOT/docs/ReceiverRemoteUpdate-2026-10-08.md" "$ROOT/docs/AudioResume-2026-10-08.md" "$ROOT/docs/ReceiverSSH-2026-10-08.md" "$ROOT/docs/IMacSpeakerDevice-2026-10-09.md" "$STAGE/docs/"
 for bundle in "$STAGE/Receiver/"*.app "$STAGE/Sender/"*.app; do
   xattr -cr "$bundle"
   if [[ "$bundle" == "$STAGE/Sender/"* ]]; then
     /bin/sh "$ROOT/scripts/sign_sender_app.sh" "$bundle"
+  elif [[ "$bundle" == "$STAGE/Receiver/iMac ReVoyage Rescue.app" ]]; then
+    codesign --force --deep --sign - --entitlements "$ROOT/RescueReceiver/Rescue.entitlements" \
+      --requirements '=designated => identifier "re.voyage.rescue"' "$bundle"
   else
     codesign --force --deep --sign - "$bundle"
   fi

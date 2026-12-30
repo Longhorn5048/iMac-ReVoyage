@@ -1,3 +1,4 @@
+#include "rgb_frame.h"
 /* main.c — TBReceiver pure-C entry point.
  *
  * Single-threaded event loop:
@@ -85,6 +86,8 @@ struct app {
     struct rv_display_signal_state display_health;
     uint64_t received_video_frames, presented_batches, decode_errors;
     int raw_video_active;
+    int hybrid_active;
+    struct tb_hybrid_frame hybrid_pending[8];
     int stream_codec, stream_width, stream_height;
     int debug_visible, manual_rescue;
     unsigned int pending_local_actions, shortcut_held;
@@ -94,7 +97,6 @@ struct app {
     uint64_t last_brightness_poll_ms;
     uint64_t last_video_frame_ms; /* rescue takes over when frames stop */
     uint64_t last_display_state_notify_ms;
-    uint64_t last_display_state_notify_frame_ms;
     int      last_display_state_notify_active;
     int      display_state_notify_sent;
     int      close_requested;
@@ -224,30 +226,22 @@ static void tb_receiver_publish_display_state(struct app *a, uint64_t now) {
     const int active = !a->manual_rescue && a->session_authenticated && a->have_video_frame && now >= a->last_video_frame_ms &&
                        now - a->last_video_frame_ms < 2000;
     const int signal = !active ? 0 : a->display_health.rescue_locked ? 2 : 1;
-    /* A static desktop is refreshed at only ~2 fps. Rescue ages the frame time
-     * it was last told about, so report each new frame promptly; otherwise an
-     * unchanged picture looks like signal loss between two 1 Hz reports. */
-    const uint64_t since_notify = now - a->last_display_state_notify_ms;
-    if (a->display_state_notify_sent && signal == a->last_display_state_notify_active &&
-        (since_notify < 250 ||
-         (since_notify < 1000 && a->last_video_frame_ms == a->last_display_state_notify_frame_ms))) return;
+    if (a->display_state_notify_sent &&
+        signal == a->last_display_state_notify_active &&
+        now - a->last_display_state_notify_ms < 1000) return;
 
     int64_t frame_ms = (int64_t)a->last_video_frame_ms;
     CFNumberRef frame = CFNumberCreate(NULL, kCFNumberSInt64Type, &frame_ms);
     CFStringRef line1 = CFStringCreateWithCString(NULL, a->debug_line1, kCFStringEncodingUTF8);
     CFStringRef line2 = CFStringCreateWithCString(NULL, a->debug_line2, kCFStringEncodingUTF8);
-    /* The shell shows these on its no-signal page; in appliance mode this
-     * process has no visible window of its own while it waits. */
-    CFStringRef address = CFStringCreateWithCString(NULL, a->tb_ip_text[0] ? a->tb_ip_text : a->net_ip_text, kCFStringEncodingUTF8);
-    CFStringRef language = CFStringCreateWithCString(NULL, tb_i18n_current_language(), kCFStringEncodingUTF8);
-    if (!address) address = CFSTR("");
-    if (!language) language = CFSTR("");
-    const void *keys[] = { CFSTR("frameMs"), CFSTR("manualRescue"), CFSTR("debugVisible"), CFSTR("debugLine1"), CFSTR("debugLine2"),
-        CFSTR("address"), CFSTR("language"), CFSTR("inputMonitoring"), CFSTR("accessibility") };
+    int64_t connection_ms = (int64_t)now;
+    CFNumberRef connection_time = CFNumberCreate(NULL, kCFNumberSInt64Type, &connection_ms);
+    const int connected = a->client_fd >= 0 && a->session_authenticated && a->session_active && !a->brightness_commands_only;
+    const void *keys[] = { CFSTR("frameMs"), CFSTR("manualRescue"), CFSTR("debugVisible"), CFSTR("debugLine1"), CFSTR("debugLine2"), CFSTR("manualOff"), CFSTR("senderSleeping"), CFSTR("senderConnected"), CFSTR("connectionUpdatedMs") };
     const void *values[] = { frame, a->manual_rescue ? kCFBooleanTrue : kCFBooleanFalse,
-        a->debug_visible ? kCFBooleanTrue : kCFBooleanFalse, line1, line2, address, language,
-        a->last_input_monitoring_trusted > 0 ? kCFBooleanTrue : kCFBooleanFalse,
-        a->last_accessibility_trusted > 0 ? kCFBooleanTrue : kCFBooleanFalse };
+        a->debug_visible ? kCFBooleanTrue : kCFBooleanFalse, line1, line2,
+        a->manual_display_off ? kCFBooleanTrue : kCFBooleanFalse, a->sender_sleeping ? kCFBooleanTrue : kCFBooleanFalse,
+        connected ? kCFBooleanTrue : kCFBooleanFalse, connection_time };
     CFDictionaryRef info = CFDictionaryCreate(NULL, keys, values, 9,
         &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
     CFNotificationCenterRef center = CFNotificationCenterGetDistributedCenter();
@@ -259,12 +253,11 @@ static void tb_receiver_publish_display_state(struct app *a, uint64_t now) {
         NULL, info, true);
     CFRelease(info);
     CFRelease(frame);
+    CFRelease(connection_time);
     CFRelease(line1); CFRelease(line2);
-    CFRelease(address); CFRelease(language);
     a->display_state_notify_sent = 1;
     a->last_display_state_notify_active = signal;
     a->last_display_state_notify_ms = now;
-    a->last_display_state_notify_frame_ms = a->last_video_frame_ms;
 }
 
 static void tb_receiver_release_display_assertion(struct app *a) {
@@ -278,7 +271,7 @@ static int send_control(struct app *a, const uint8_t *buf, size_t len);
 /* Rescue owns pmset; the network renderer must release its independent LCD
  * assertion/screensaver suppression before forwarding an explicit off. */
 static void tb_receiver_apply_display_intent(struct app *a) {
-    if (a->manual_display_off || a->sender_sleeping || a->manual_rescue) {
+    if (tb_receiver_host_is_sleeping() || a->manual_display_off || a->sender_sleeping || a->manual_rescue) {
         tb_receiver_release_display_assertion(a);
         SDL_EnableScreenSaver();
     } else if (a->have_video_frame && now_ms() >= a->last_video_frame_ms &&
@@ -303,13 +296,14 @@ static void tb_receiver_send_power_ack(struct app *a, int on, int accepted, uint
     (void)send_control(a, packet, sizeof(packet));
 }
 
-static void tb_receiver_post_power_request(const char *request_id, int on, uint64_t issued_ms) {
+static void tb_receiver_post_power_request(struct app *a, const char *request_id, int on, uint64_t issued_ms) {
     CFStringRef id = CFStringCreateWithCString(NULL, request_id, kCFStringEncodingUTF8);
     int64_t issued = (int64_t)issued_ms;
     CFNumberRef time = CFNumberCreate(NULL, kCFNumberSInt64Type, &issued);
-    const void *keys[] = { CFSTR("requestID"), CFSTR("displayOn"), CFSTR("issuedMs") };
-    const void *values[] = { id, on ? kCFBooleanTrue : kCFBooleanFalse, time };
-    CFDictionaryRef info = CFDictionaryCreate(NULL, keys, values, 3,
+    const void *keys[] = { CFSTR("requestID"), CFSTR("displayOn"), CFSTR("issuedMs"), CFSTR("manualOff"), CFSTR("senderSleeping") };
+    const void *values[] = { id, on ? kCFBooleanTrue : kCFBooleanFalse, time,
+        a->manual_display_off ? kCFBooleanTrue : kCFBooleanFalse, a->sender_sleeping ? kCFBooleanTrue : kCFBooleanFalse };
+    CFDictionaryRef info = CFDictionaryCreate(NULL, keys, values, 5,
         &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
     CFNotificationCenterPostNotification(CFNotificationCenterGetDistributedCenter(),
         CFSTR(RV_POWER_REQUEST_NOTIFICATION), NULL, info, true);
@@ -329,7 +323,7 @@ static void tb_receiver_cancel_pending_power(struct app *a, int send_ack) {
         a->power_has_waiter = 0;
     }
     tb_receiver_apply_display_intent(a);
-    tb_receiver_post_power_request(cancel_id, !a->manual_display_off && !a->sender_sleeping, now_ms());
+    tb_receiver_post_power_request(a, cancel_id, !a->manual_display_off && !a->sender_sleeping, now_ms());
     if (send_ack) tb_receiver_send_power_ack(a, a->power_requested_on, 0, a->power_wire_request_id, a->power_is_sender_state);
     a->power_request_id[0] = '\0';
 }
@@ -423,7 +417,7 @@ static void tb_receiver_handle_display_power(struct app *a, const uint8_t *paylo
     a->power_effective_on = effective_on;
     a->power_wire_request_id = wire_id;
     a->power_requested_ms = now_ms();
-    tb_receiver_post_power_request(a->power_request_id, effective_on, a->power_requested_ms);
+    tb_receiver_post_power_request(a, a->power_request_id, effective_on, a->power_requested_ms);
 }
 
 static void tb_copy_i18n(char *dest, size_t size, const char *key);
@@ -1319,9 +1313,9 @@ static void tb_receiver_refresh_debug_text(struct app *a) {
     snprintf(mbps, sizeof(mbps), "%.2f", a->stream_stats.receive_mbps);
     snprintf(skipped, sizeof(skipped), "%.1f", a->stream_stats.skipped_percent);
     snprintf(errors, sizeof(errors), "%llu", (unsigned long long)a->decode_errors);
-    const char *codec = a->raw_video_active ? "RAW" : a->stream_codec == 1 ? "H.264" : a->stream_codec == 2 ? "HEVC" : "—";
+    const char *codec = a->hybrid_active ? "H.264 + static RGB" : a->raw_video_active == 2 ? "RGB 4:4:4" : a->raw_video_active ? "NV12" : a->stream_codec == 1 ? "H.264" : a->stream_codec == 2 ? "HEVC" : "—";
     int hardware = tb_dec_observed_hardware(a->dec);
-    const char *decode = a->raw_video_active ? "RAW" : hardware == 1 ? "HW" : hardware == 0 ? "SW" : "—";
+    const char *decode = a->raw_video_active == 2 ? "zlib" : a->raw_video_active ? "RAW" : hardware == 1 ? "HW" : hardware == 0 ? "SW" : "—";
     const char *state = tb_i18n_get(a->manual_rescue ? "receiver.debug.rescue" :
         a->sender_sleeping ? "receiver.debug.sleeping" : a->have_video_frame ? "receiver.debug.streaming" : "receiver.debug.waiting");
     struct tb_i18n_pair pairs[] = {
@@ -1334,6 +1328,9 @@ static void tb_receiver_refresh_debug_text(struct app *a) {
 }
 
 static void note_presented_video_frame(struct app *a, int w, int h) {
+    /* Do not promote a network frame into user activity during host sleep.
+     * A new connection can arrive in DarkWake before a scheduled full wake. */
+    if (tb_receiver_host_is_sleeping()) return;
     if (!a->have_video_frame) {
         if (!a->manual_display_off && !a->sender_sleeping && !a->manual_rescue) SDL_DisableScreenSaver();
         if (a->audio_device != 0) {
@@ -1379,7 +1376,12 @@ static void on_frame(const uint8_t *y, int y_stride,
                      const uint8_t *uv, int uv_stride,
                      int w, int h, void *ud) {
     struct app *a = (struct app *)ud;
-    tb_disp_set_full_range(a->disp, tb_dec_frame_full_range(a->dec));
+    uint64_t tag = tb_dec_frame_tag(a->dec);
+    const struct tb_hybrid_frame *hybrid = &a->hybrid_pending[tag % 8];
+    if (tb_disp_ensure_texture(a->disp, w, h) < 0) return;
+    if (tag && hybrid->sequence == tag && hybrid->width == (unsigned)w && hybrid->height == (unsigned)h)
+        tb_disp_set_hybrid_frame(a->disp, hybrid);
+    else tb_disp_reset_hybrid(a->disp);
     if (tb_disp_render_nv12(a->disp, y, y_stride, uv, uv_stride, w, h) < 0) return;
     a->batch_frame_width = w; a->batch_frame_height = h;
     a->batch_frame_packet_ns = a->current_video_packet_ns;
@@ -1391,7 +1393,20 @@ static void on_frame(const uint8_t *y, int y_stride,
  *          [Y plane: yStride*h][CbCr plane: uvStride*(h/2)] */
 static void handle_raw_frame(struct app *a, const uint8_t *p, size_t len) {
     if (len < 17) return;
-    if (p[0] != 1) return; /* only NV12 is supported */
+    if (p[0] == 2) {
+        int w, h;
+        uint8_t *pixels = tb_rgb_decode(p, len, &w, &h);
+        if (!pixels) return;
+        int status = tb_disp_render_rgb(a->disp, pixels, w, h);
+        free(pixels);
+        if (status < 0) return;
+        a->raw_video_active = 2;
+        a->batch_frame_width = w; a->batch_frame_height = h;
+        a->batch_frame_packet_ns = a->current_video_packet_ns;
+        a->frames++;
+        return;
+    }
+    if (p[0] != 1) return;
     uint32_t w  = ((uint32_t)p[1]  << 24) | ((uint32_t)p[2]  << 16) | ((uint32_t)p[3]  << 8) | (uint32_t)p[4];
     uint32_t h  = ((uint32_t)p[5]  << 24) | ((uint32_t)p[6]  << 16) | ((uint32_t)p[7]  << 8) | (uint32_t)p[8];
     uint32_t ys = ((uint32_t)p[9]  << 24) | ((uint32_t)p[10] << 16) | ((uint32_t)p[11] << 8) | (uint32_t)p[12];
@@ -1409,7 +1424,6 @@ static void handle_raw_frame(struct app *a, const uint8_t *p, size_t len) {
     const uint8_t *y  = p + 17;
     const uint8_t *uv = y + y_size;
 
-    tb_disp_set_full_range(a->disp, 0);
     if (tb_disp_render_nv12(a->disp, y, (int)ys, uv, (int)us, (int)w, (int)h) < 0) return;
     a->batch_frame_width = (int)w; a->batch_frame_height = (int)h;
     a->batch_frame_packet_ns = a->current_video_packet_ns;
@@ -1568,12 +1582,40 @@ static void on_packet(uint8_t type, const uint8_t *payload, size_t len, void *ud
             a->stream_codec = payload[0];
         break;
     case TB_PKT_FRAME:
+        a->hybrid_active = 0;
+        tb_disp_reset_hybrid(a->disp);
         a->session_active = 1;
         a->current_video_packet_ns = now_ns();
         a->received_video_frames++; a->raw_video_active = 0;
         if (tb_dec_feed_frame(a->dec, payload, len) < 0) a->decode_errors++;
         break;
+    case TB_PKT_HYBRID_FRAME: {
+        struct tb_hybrid_frame frame;
+        size_t offset = tb_hybrid_parse_frame(payload, len, &frame);
+        if (!offset) { a->decode_errors++; break; }
+        a->session_active = 1; a->hybrid_active = 1; a->raw_video_active = 0;
+        a->current_video_packet_ns = now_ns(); a->received_video_frames++;
+        a->hybrid_pending[frame.sequence % 8] = frame;
+        if (tb_dec_feed_frame_tagged(a->dec, payload + offset, len - offset, frame.sequence) < 0) {
+            a->decode_errors++;
+            tb_disp_reset_hybrid(a->disp);
+        }
+        break;
+    }
+    case TB_PKT_HYBRID_PATCH:
+        /* A patch refines existing video; it never counts as a fresh video
+         * frame or wakes the display/HDMI rescue by itself. */
+        if (len >= 15 && payload[0] == 1) {
+            int accepted = a->hybrid_active && !a->sender_sleeping && !a->manual_rescue &&
+                tb_disp_apply_hybrid_patch(a->disp, payload, len) >= 0;
+            uint8_t ack[16] = {0,0,0,12,TB_PKT_HYBRID_PATCH_ACK};
+            memcpy(ack+5, payload+1, 10); ack[15] = accepted ? 1 : 0;
+            (void)send_control(a, ack, sizeof(ack));
+        }
+        break;
     case TB_PKT_RAW_FRAME:
+        a->hybrid_active = 0;
+        tb_disp_reset_hybrid(a->disp);
         a->session_active = 1;
         a->current_video_packet_ns = now_ns();
         a->received_video_frames++; a->raw_video_active = 1;
@@ -2396,7 +2438,7 @@ static void send_receiver_info(struct app *a) {
         "\"hiDPI\":%s,\"captureWidth\":%u,\"captureHeight\":%u,"
         "\"widthMillimeters\":%.3f,\"heightMillimeters\":%.3f,\"displayIdentity\":\"%s\","
         "\"nativeModeKnown\":%s,\"supportsBrightness\":%s,\"supportsBrightnessState\":true,\"supportsAutomaticBrightnessControl\":false,"
-        "\"supportsHEVCDecode\":%s,\"supportsRawNV12\":true,\"supportsFullRangeVideo\":true,\"supportsDisplayPower\":true,\"supportsSenderPower\":true,\"inputMonitoringTrusted\":%s,\"accessibilityTrusted\":%s}",
+        "\"supportsHEVCDecode\":%s,\"supportsRawNV12\":true,\"supportsRGB444\":true,\"supportsHybridTiles\":true,\"supportsDisplayPower\":true,\"supportsSenderPower\":true,\"inputMonitoringTrusted\":%s,\"accessibilityTrusted\":%s}",
         escaped_name,
         panel_w,
         panel_h,
@@ -2442,7 +2484,9 @@ static void close_client(struct app *a) {
     a->brightness_commands_only = 0;
     a->close_requested = 0;
     a->have_video_frame = 0;
-    a->stream_width = a->stream_height = a->stream_codec = a->raw_video_active = 0;
+    a->stream_width = a->stream_height = a->stream_codec = a->raw_video_active = a->hybrid_active = 0;
+    memset(a->hybrid_pending, 0, sizeof(a->hybrid_pending));
+    tb_disp_reset_hybrid(a->disp);
     tb_stream_stats_reset(&a->stream_stats, now_ms(), a->received_bytes, a->received_video_frames, a->presented_batches, a->frames);
     rv_display_signal_init(&a->display_health);
     tb_disp_set_recovery_pending(a->disp, 1);

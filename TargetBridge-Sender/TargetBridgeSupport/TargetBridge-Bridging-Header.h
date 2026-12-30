@@ -14,7 +14,6 @@
 #import "../TBDisplayShared/TBVirtualMediaOutput.h"
 #import "../TBDisplayShared/TBWiredNetwork.h"
 #include "../../TargetBridge-Shared/LocalConnection.h"
-#include "../../TargetBridge-Shared/ChromaDoubling.h"
 
 // MARK: - CGVirtualDisplay Private API (macOS 14+)
 

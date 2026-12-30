@@ -65,7 +65,7 @@ fi
   LDFLAGS='-Wl,-rpath,@executable_path/../Frameworks' \
     make -j8 CC='clang -arch x86_64 -mmacosx-version-min=10.15' \
     PKG="$PKGCONF" MACOSX_DEPLOYMENT_TARGET=10.15 \
-        APP_VERSION=0.6.2 APP_BUILD=direct-connection > "$ROOT/build/receiver-build.log" 2>&1
+        APP_VERSION=0.6.4 APP_BUILD=hybrid-static-rgb > "$ROOT/build/receiver-build.log" 2>&1
 )
 
 APP="$OUT/Receiver/iMac ReVoyage Receiver.app"
@@ -92,7 +92,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <key>CFBundleName</key><string>iMac ReVoyage Receiver</string>
 <key>CFBundleExecutable</key><string>TargetBridgeReceiver</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.6.2</string>
+<key>CFBundleShortVersionString</key><string>0.6.4</string>
 <key>CFBundleVersion</key><string>20261007</string>
 <key>LSMinimumSystemVersion</key><string>10.15</string>
 <key>NSHighResolutionCapable</key><true/>

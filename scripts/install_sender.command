@@ -3,7 +3,11 @@
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 SOURCE="${1:-$SCRIPT_DIR/iMac ReVoyage Sender.app}"
-APPLICATIONS_DIR="${REVOYAGE_SENDER_APPLICATIONS_DIR:-$HOME/Applications}"
+# System extensions must be activated from the system Applications folder.
+TEAM=$(/usr/libexec/PlistBuddy -c 'Print :ReVoyageSigningTeam' "$SOURCE/Contents/Info.plist" 2>/dev/null || true)
+DEFAULT_DIR="$HOME/Applications"
+if [[ "$TEAM" =~ '^[A-Z0-9]{10}$' ]]; then DEFAULT_DIR=/Applications; fi
+APPLICATIONS_DIR="${REVOYAGE_SENDER_APPLICATIONS_DIR:-$DEFAULT_DIR}"
 DEST="$APPLICATIONS_DIR/iMac ReVoyage Sender.app"
 STAGE="$APPLICATIONS_DIR/.ReVoyage-Sender-install-$$.app"
 BACKUP="$APPLICATIONS_DIR/.ReVoyage-Sender-previous.app.backup"
@@ -15,6 +19,9 @@ IDENTIFIER=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$SOURCE/Con
 VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$SOURCE/Contents/Info.plist")
 codesign --verify --deep --strict "$SOURCE" || fail '应用签名校验失败，请重新解压安装包。'
 
+if [[ -d "$APPLICATIONS_DIR" && ! -w "$APPLICATIONS_DIR" ]]; then
+    fail "没有写入权限，请在 Finder 中将 Sender 拖到 $APPLICATIONS_DIR 并按提示授权。"
+fi
 echo "安装 Sender $VERSION；正在关闭旧 Sender…"
 for pid in $(pgrep -x TargetBridge 2>/dev/null || true); do
     BIN=$(ps -p "$pid" -o comm= 2>/dev/null || true)

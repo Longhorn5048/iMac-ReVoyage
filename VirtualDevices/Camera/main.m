@@ -2,6 +2,7 @@
 #import <CoreMediaIO/CoreMediaIO.h>
 #import <CoreAudio/CoreAudio.h>
 #import <Security/Security.h>
+#import "Demand.h"
 
 @class RVCamera;
 @interface RVProvider : NSObject <CMIOExtensionProviderSource>
@@ -24,7 +25,7 @@
 @property(nonatomic,strong) dispatch_source_t timer;
 @property(nonatomic,strong) id latestSample; // ARC owns this toll-free bridged CMSampleBuffer.
 @property(nonatomic) CVPixelBufferRef black;
-@property(nonatomic) double latestTime;
+@property(nonatomic) double latestTime, lastDemandUpdate;
 @property(nonatomic) BOOL consuming;
 @property(nonatomic) NSUInteger generation;
 - (void)updateTimer;
@@ -36,7 +37,11 @@ static BOOL senderClient(CMIOExtensionClient *client) {
     if (!team.length) return NO; // Unsigned development builds cannot accept a sink producer.
     NSString *text = [NSString stringWithFormat:@"identifier \"com.targetbridge.sender\" and anchor apple generic and certificate leaf[subject.OU] = \"%@\"", team];
     SecCodeRef code = NULL; SecRequirementRef requirement = NULL;
-    BOOL valid = SecCodeCopyGuestWithAttributes(NULL, (__bridge CFDictionaryRef)@{(__bridge id)kSecGuestAttributePid:@(client.pid)},
+    // A CMIO extension cannot open the Sender executable in /Applications.
+    // Validate the running code without opening the bundle on disk.
+    BOOL valid = SecCodeCopyGuestWithAttributes(NULL, (__bridge CFDictionaryRef)@{
+        (__bridge id)kSecGuestAttributePid:@(client.pid),
+        (__bridge id)kSecGuestAttributeDynamicCode:@YES },
         kSecCSDefaultFlags, &code) == errSecSuccess &&
         SecRequirementCreateWithString((__bridge CFStringRef)text, kSecCSDefaultFlags, &requirement) == errSecSuccess &&
         SecCodeCheckValidity(code, kSecCSDefaultFlags, requirement) == errSecSuccess;
@@ -122,25 +127,37 @@ static BOOL senderClient(CMIOExtensionClient *client) {
     return self;
 }
 - (void)dealloc { if (_black) CFRelease(_black); }
-- (NSSet *)availableProperties { return [NSSet setWithArray:@[CMIOExtensionPropertyDeviceModel,CMIOExtensionPropertyDeviceTransportType]]; }
+- (NSSet *)availableProperties { return [NSSet setWithArray:@[CMIOExtensionPropertyDeviceModel,CMIOExtensionPropertyDeviceTransportType, RV_CAMERA_DEMAND_KEY]]; }
 - (CMIOExtensionDeviceProperties *)devicePropertiesForProperties:(NSSet *)properties error:(NSError **)error {
     (void)properties;(void)error; CMIOExtensionDeviceProperties *result=[CMIOExtensionDeviceProperties devicePropertiesWithDictionary:@{}];
+    if ([properties containsObject:RV_CAMERA_DEMAND_KEY]) {
+        NSString *value=rv_camera_demand_value(_source.users>0, NSProcessInfo.processInfo.systemUptime);
+        [result setPropertyState:[CMIOExtensionPropertyState propertyStateWithValue:value] forProperty:RV_CAMERA_DEMAND_KEY];
+    }
     result.model=@"iMac Camera Bridge"; result.transportType=@(kAudioDeviceTransportTypeVirtual); return result;
 }
 - (BOOL)setDeviceProperties:(CMIOExtensionDeviceProperties *)properties error:(NSError **)error { (void)properties;(void)error;return NO; }
+- (void)publishDemand {
+    _lastDemandUpdate=NSProcessInfo.processInfo.systemUptime;
+    NSString *value=rv_camera_demand_value(_source.users>0,_lastDemandUpdate);
+    [_device notifyPropertiesChanged:@{RV_CAMERA_DEMAND_KEY:[CMIOExtensionPropertyState propertyStateWithValue:value]}];
+}
 - (void)updateTimer {
-    if (!_sink.users) _latestSample=nil;
+    [self publishDemand];
+    if (!_sink.users) { _latestSample=nil; _consuming=NO; }
     if (_source.users && !_timer) {
         _timer=dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER,0,0,_queue);
         dispatch_source_set_timer(_timer,dispatch_time(DISPATCH_TIME_NOW,0),NSEC_PER_SEC/20,NSEC_PER_MSEC);
         __weak RVCamera *weak=self; dispatch_source_set_event_handler(_timer,^{[weak tick];}); dispatch_resume(_timer);
     } else if (!_source.users && _timer) {
-        dispatch_source_cancel(_timer); _timer=nil; ++_generation;
+        dispatch_source_cancel(_timer); _timer=nil; ++_generation; _consuming=NO;
         _latestSample=nil;
     }
 }
 - (void)tick {
     @autoreleasepool {
+    if (!_source.users) return;
+    if (NSProcessInfo.processInfo.systemUptime-_lastDemandUpdate>=0.25) [self publishDemand];
     if (_sink.users && _sink.client && !_consuming) {
         _consuming=YES; NSUInteger generation=_generation;
         [_sink.stream consumeSampleBufferFromClient:_sink.client completionHandler:^(CMSampleBufferRef sample,uint64_t sequence,
@@ -148,7 +165,7 @@ static BOOL senderClient(CMIOExtensionClient *client) {
             (void)flags;(void)more;(void)error;
             if(sample) CFRetain(sample);
             dispatch_async(self.queue,^{ @autoreleasepool {
-                self.consuming=NO;
+                if(generation==self.generation) self.consuming=NO;
                 CVPixelBufferRef pixels=sample ? CMSampleBufferGetImageBuffer(sample) : NULL;
                 if(generation==self.generation && self.sink.users && pixels && CVPixelBufferGetWidth(pixels)==1280 &&
                     CVPixelBufferGetHeight(pixels)==720 && CVPixelBufferGetPixelFormatType(pixels)==kCVPixelFormatType_32BGRA) {

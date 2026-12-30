@@ -5,6 +5,25 @@
 #include <stdio.h>
 #include "tb_i18n.h"
 
+static BOOL g_host_system_sleeping = NO;
+int tb_receiver_host_is_sleeping(void) { return g_host_system_sleeping; }
+
+static void tb_receiver_observe_host_power(void) {
+    static id willSleep, didWake;
+    if (willSleep) return;
+    NSNotificationCenter *workspace = NSWorkspace.sharedWorkspace.notificationCenter;
+    willSleep = [workspace addObserverForName:NSWorkspaceWillSleepNotification object:nil queue:NSOperationQueue.mainQueue
+        usingBlock:^(NSNotification *note) {
+            (void)note; g_host_system_sleeping = YES;
+            fprintf(stderr, "[power] Receiver host system will sleep\n");
+        }];
+    didWake = [workspace addObserverForName:NSWorkspaceDidWakeNotification object:nil queue:NSOperationQueue.mainQueue
+        usingBlock:^(NSNotification *note) {
+            (void)note; g_host_system_sleeping = NO;
+            fprintf(stderr, "[power] Receiver host system woke\n");
+        }];
+}
+
 @interface TBReceiverLifecycleMenu : NSObject
 - (void)uninstall:(id)sender;
 @end
@@ -28,6 +47,7 @@
 @end
 
 void tb_receiver_install_lifecycle_menu(void) {
+    tb_receiver_observe_host_power();
     static TBReceiverLifecycleMenu *target;
     if (target) return;
     NSMenu *main = NSApp.mainMenu;
@@ -40,6 +60,11 @@ void tb_receiver_install_lifecycle_menu(void) {
     item.target = target;
     [appMenu addItem:NSMenuItem.separatorItem];
     [appMenu addItem:item];
+}
+
+void tb_window_order_out_if_visible(void *native_window) {
+    NSWindow *window = (__bridge NSWindow *)native_window;
+    if (window.isVisible) [window orderOut:nil];
 }
 
 int tb_window_on_active_space(void *sdl_window) {
@@ -82,23 +107,6 @@ int tb_window_on_active_space(void *sdl_window) {
                 (unsigned long)windows.count);
     }
     return on_active;
-}
-
-static void tb_layer_use_srgb(NSView *view, CGColorSpaceRef srgb) {
-    if ([view.layer isKindOfClass:NSClassFromString(@"CAMetalLayer")]) {
-        [(id)view.layer setValue:(__bridge id)srgb forKey:@"colorspace"];
-    }
-    for (NSView *child in view.subviews) tb_layer_use_srgb(child, srgb);
-}
-
-void tb_window_use_srgb(void) {
-    CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-    for (NSWindow *window in [NSApp windows]) {
-        window.colorSpace = NSColorSpace.sRGBColorSpace;
-        if (srgb && window.contentView) tb_layer_use_srgb(window.contentView, srgb);
-    }
-    if (srgb) CGColorSpaceRelease(srgb);
-    fprintf(stderr, "[disp] window color space = sRGB (%lu windows)\n", (unsigned long)[NSApp windows].count);
 }
 
 static tb_gesture_space_switch_callback g_callback = NULL;

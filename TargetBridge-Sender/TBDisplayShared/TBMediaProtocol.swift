@@ -41,6 +41,22 @@ struct TBMediaStatus: Codable, Equatable, Sendable {
             (error.isEmpty || (!cameraActive && !microphoneActive))
     }
 }
+struct TBMediaSelection: Equatable, Sendable {
+    var camera: String?
+    var microphone: String?
+    var isEmpty: Bool { camera == nil && microphone == nil }
+    enum Transition { case none, configure, cancel }
+    func requested(cameraReaders: Int32, microphoneReaders: Int32) -> Self {
+        Self(camera: cameraReaders == 1 ? camera : nil, microphone: microphoneReaders == 1 ? microphone : nil)
+    }
+    func transition(to next: Self, awaiting: Bool) -> Transition {
+        if self == next { return .none }
+        if !awaiting { return .configure }
+        if (camera != nil && camera != next.camera) || (microphone != nil && microphone != next.microphone) { return .cancel }
+        return .none
+    }
+}
+
 struct TBMediaRequest: Encodable {
     let schema = 1
     let cameraID: String?
@@ -124,7 +140,16 @@ enum TBMediaProtocol {
         guard buffer.count >= size + 4 else { return nil }
         guard let type = TBMediaPacket(rawValue: buffer[buffer.startIndex + 4]) else { throw Failure.invalidPacket }
         let payload = buffer.subdata(in: (buffer.startIndex + 5)..<(buffer.startIndex + size + 4))
-        buffer.removeFirst(size + 4)
+        // A Data slice keeps the consumed prefix alive even when its count reaches zero.
+        // Drop empty backing storage and periodically compact fragmented streams.
+        if buffer.count == size + 4 {
+            buffer = Data()
+        } else {
+            buffer.removeFirst(size + 4)
+            if buffer.startIndex >= maxPacket {
+                buffer = buffer.subdata(in: buffer.startIndex..<buffer.endIndex)
+            }
+        }
         return (type, payload)
     }
     static func authentication(receiverNonce: Data, senderNonce: Data, key: String) throws -> Data {

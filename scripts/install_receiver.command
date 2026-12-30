@@ -85,7 +85,7 @@ rollback() {
     [[ "$tx_active" == 1 ]] || return 0
     if [[ "${REVOYAGE_DRY_RUN:-0}" != 1 ]]; then
         for label in "${tx_stopped[@]}"; do
-            launchctl bootout "gui/$UID_NUMBER/$label" >/dev/null 2>&1 || true
+            stop_service "$label" >/dev/null 2>&1 || true
         done
     fi
     for app in "${tx_new_apps[@]}"; do rm -rf "$TARGET_DIR/iMac ReVoyage $app.app" || return 1; done
@@ -103,9 +103,24 @@ rollback() {
         fi
     done
     if [[ "${REVOYAGE_DRY_RUN:-0}" != 1 ]]; then
-        for label in "${tx_running[@]}"; do
-            launchctl bootstrap "gui/$UID_NUMBER" "$AGENTS/$label.plist" || return 1
+        # The failed bootstrap may have registered a job before it errored, so
+        # make every label in this transaction empty first: a leftover job makes
+        # the restore bootstrap fail and would leave the user with no service.
+        for label in "${tx_labels[@]}"; do
+            # The update service is the caller: leave its job loaded so it keeps
+            # its socket and receipt until the transaction reports a result.
+            [[ ! ( "$REMOTE_UPDATE" == 1 && "$label" == re.voyage.updater ) ]] || continue
+            stop_service "$label" >/dev/null 2>&1 || true
         done
+        local restored=0
+        for label in "${tx_running[@]}"; do
+            if bootstrap_service "$label"; then
+                restored=$((restored + 1))
+            else
+                echo "恢复 $label 失败；请检查 $AGENTS/$label.plist 并重新运行安装器。" >&2
+            fi
+        done
+        [[ "$restored" == "${#tx_running[@]}" ]] || return 1
     fi
     tx_active=0
 }
@@ -121,6 +136,51 @@ finish() {
 trap finish EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM HUP
+
+stop_service() {
+    # `status` is a read-only special variable in zsh, so track the code locally.
+    # EINPROGRESS (36) and ESRCH (3) both mean launchd accepted the teardown but
+    # has not finished it: the job stays registered (`print` still succeeds)
+    # while its process is already gone. Keep issuing bootout until the label is
+    # actually unregistered, and treat a still-registered-but-stopped job as
+    # success so a crash-looping KeepAlive agent cannot fail the transaction.
+    local label="$1" attempt output result
+    for attempt in 1 2 3 4 5 6; do
+        output="$(launchctl bootout "gui/$UID_NUMBER/$label" 2>&1)" && result=0 || result=$?
+        if [[ "$result" == 0 ]] || ! launchctl print "gui/$UID_NUMBER/$label" >/dev/null 2>&1; then
+            return 0
+        fi
+        if launchctl print "gui/$UID_NUMBER/$label" 2>/dev/null | grep -q 'state = stopped'; then
+            return 0
+        fi
+        if [[ "$result" != 36 && "$result" != 3 ]]; then
+            printf '%s\n' "${output:-launchctl bootout $label failed ($result)}" >&2
+        fi
+        /bin/sleep 0.5
+    done
+    [[ "$result" == 36 || "$result" == 3 ]] || printf '%s\n' "${output:-launchctl bootout $label failed ($result)}" >&2
+    return 1
+}
+
+bootstrap_service() {
+    # `launchctl bootout` frees the label asynchronously: `print` can already
+    # report the job gone while bootstrap still answers EALREADY (37) or
+    # EINPROGRESS (36). Retry only those transient codes; a real start failure
+    # must still fail the transaction so rollback restores the previous install.
+    local label="$1" attempt output result
+    for attempt in 1 2 3 4 5 6 7 8; do
+        output="$(launchctl bootstrap "gui/$UID_NUMBER" "$AGENTS/$label.plist" 2>&1)" && result=0 || result=$?
+        [[ "$result" == 0 ]] && return 0
+        # A concurrent actor may have loaded it already; that is success for us.
+        if launchctl print "gui/$UID_NUMBER/$label" >/dev/null 2>&1; then
+            return 0
+        fi
+        [[ "$result" == 36 || "$result" == 37 ]] || break
+        /bin/sleep 0.5
+    done
+    printf '%s\n' "${output:-launchctl bootstrap $label failed ($result)}" >&2
+    return 1
+}
 
 plist_string() {
     local plist="$1" key="$2" value="$3"
@@ -215,12 +275,17 @@ commit_group() {
             # The updater is our caller and must retain its socket/receipt until
             # the transaction completes. It restarts itself after replying.
             if [[ "$REMOTE_UPDATE" == 1 && "$label" == re.voyage.updater ]]; then
-                launchctl print "gui/$UID_NUMBER/$label" >/dev/null 2>&1 || return 1
+                if ! launchctl print "gui/$UID_NUMBER/$label" >/dev/null 2>&1; then
+                    # A manually started updater can still accept the upload.
+                    # Restore its existing job before moving any bundles.
+                    [[ -f "$AGENTS/$label.plist" ]] || return 1
+                    bootstrap_service "$label" || return 1
+                fi
                 continue
             fi
             if launchctl print "gui/$UID_NUMBER/$label" >/dev/null 2>&1; then
                 [[ -f "$AGENTS/$label.plist" ]] || return 1
-                launchctl bootout "gui/$UID_NUMBER/$label" || return 1
+                stop_service "$label" || return 1
                 tx_running+=("$label")
             fi
             tx_stopped+=("$label")
@@ -242,7 +307,7 @@ commit_group() {
     if [[ "${REVOYAGE_DRY_RUN:-0}" != 1 ]]; then
         for label in "${tx_labels[@]}"; do
             [[ "$REMOTE_UPDATE" != 1 || "$label" != re.voyage.updater ]] || continue
-            launchctl bootstrap "gui/$UID_NUMBER" "$AGENTS/$label.plist" || return 1
+            bootstrap_service "$label" || return 1
         done
     fi
     tx_active=0

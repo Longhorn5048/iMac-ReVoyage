@@ -27,6 +27,8 @@ test_session_gate
 test_control_send
 
 test_display_profile
+test_host_power
+test_decoder_fallback
 
 # Local regression outputs
 test_receiver_identity
@@ -34,3 +36,7 @@ test_input_permissions
 test_receiver_debug
 __pycache__/
 *.pyc
+
+# iCloud conflict copies of generated artifacts
+/TargetBridge-Receiver/TBReceiverC/tbreceiver [0-9]*
+/TargetBridge-Sender/TargetBridge [0-9]*.xcodeproj/

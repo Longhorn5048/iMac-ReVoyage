@@ -7,7 +7,6 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		A01900000000000000000001 /* TBAudioOutputRoute.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01900000000000000000002 /* TBAudioOutputRoute.swift */; };
 		02082DF52E65D927D83C65DE /* TBSenderSleepState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4793E5DE5A87ADFAB07FD7EF /* TBSenderSleepState.swift */; };
 		04B0F5A19794712AE3E4A6E4 /* TBVideoQualityPolicyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C8DBB5519E6350E05F83CA3 /* TBVideoQualityPolicyTests.swift */; };
 		054633205331239DDED60529 /* TBVideoBandwidthBudgetTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B195C0BB02A5A6DBC72BFE2 /* TBVideoBandwidthBudgetTests.swift */; };
@@ -23,6 +22,7 @@
 		2C4E1C76CA81F640C700F6BF /* TBMonitorProtocolTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9583EB47BCD79FA719EEA77 /* TBMonitorProtocolTests.swift */; };
 		2E6AA43FAB53F2297796B38C /* TBBandwidthSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C15EF6E0356A746120F2DCF2 /* TBBandwidthSettingsView.swift */; };
 		337BD561622AA19F43D3B95B /* ReceiverBackedVirtualDisplaySession.swift in Sources */ = {isa = PBXBuildFile; fileRef = C242540F9DE94E1364F106F4 /* ReceiverBackedVirtualDisplaySession.swift */; };
+		3C4CEDE4C6A9D0861093DCBD /* TBSenderSetupView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 36CB701CC261420C00E45519 /* TBSenderSetupView.swift */; };
 		3F986E5FF9BC9EF1EF92B9EB /* TBReceiverIdentityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 128CA089FA7E058E8E2FF636 /* TBReceiverIdentityTests.swift */; };
 		4290B6572B8CA96E01C56425 /* TBDisplaySenderBuildInfo.swift in Sources */ = {isa = PBXBuildFile; fileRef = CEB4DF6C72B5C50C29AE6E45 /* TBDisplaySenderBuildInfo.swift */; };
 		4A8719A8C13A6560F4F0EB0D /* TBSenderAutomationParsingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED08E3D2FCC8194F8B8185C9 /* TBSenderAutomationParsingTests.swift */; };
@@ -47,6 +47,7 @@
 		8A729C68ECAC4642FA20A284 /* TBLocalizationStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C932E960346E674A0659624 /* TBLocalizationStore.swift */; };
 		8D544352D7E2E226D551E46E /* TBInputBindingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20FE01BF2EA2F329442890AD /* TBInputBindingsView.swift */; };
 		8D9D2A40A1CD90BD4D4DFC2C /* TBDisplaySenderAutomation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9CEA5EB707F01E1708DA9170 /* TBDisplaySenderAutomation.swift */; };
+		8EB69935D93B2D8743A48863 /* TBAudioOutputRoute.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E7E9BF10E4051BEF1EC7B6A /* TBAudioOutputRoute.swift */; };
 		8EC93A9BFF2E8F02BDAC1461 /* TBMediaBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB22E706070E2370DD44F674 /* TBMediaBridge.swift */; };
 		94954ADCF5816D1DE5C86EC8 /* TBReceiverPairingCredential.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51FC26F13D43BF3833F2E9C3 /* TBReceiverPairingCredential.swift */; };
 		96DDF119DE60DFBA437D32D2 /* en.json in Resources */ = {isa = PBXBuildFile; fileRef = D386D0FCD0F93494220CC3DC /* en.json */; };
@@ -56,6 +57,7 @@
 		A3FD74604472363535D63273 /* TBDisplaySenderSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B95D015FB8DF172C7418CB5D /* TBDisplaySenderSettingsView.swift */; };
 		ACA43A43C5A466D5A9DFCE6A /* TBVirtualMediaOutput.m in Sources */ = {isa = PBXBuildFile; fileRef = B507BD184B0A49BCBF7A3D4F /* TBVirtualMediaOutput.m */; };
 		ACA6424D11D0C52FA5AA4A2D /* TBReceiverUpdateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13E5A298BC1EAE2D58F48913 /* TBReceiverUpdateTests.swift */; };
+		B4FD718CC76F3331CE26EC9D /* TBRGBFrame.swift in Sources */ = {isa = PBXBuildFile; fileRef = 634693354C6359D8E7E02661 /* TBRGBFrame.swift */; };
 		B998507F374BC8550C13DD6F /* TBReceiverUpdateProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = 12AE8A97CC24C5A56636A76A /* TBReceiverUpdateProtocol.swift */; };
 		B9FA5989F04108E9FBFA8D3B /* TBDisplaySenderApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD235429FA67D231F565C93E /* TBDisplaySenderApp.swift */; };
 		BB4D986A5A0F32BC1480BD4D /* TBDisplaySenderSurfaceViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD33D06A2FA6BA7E075A9E46 /* TBDisplaySenderSurfaceViews.swift */; };
@@ -66,6 +68,7 @@
 		C1A77120267A12D9E355DCEA /* network-link.json in Resources */ = {isa = PBXBuildFile; fileRef = 6579B499CBC11196966318EA /* network-link.json */; };
 		C2CCAB017BC3CAB1DCFA5CCC /* TBMonitorProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA01317B43B46B1B323A7008 /* TBMonitorProtocol.swift */; };
 		CBA7C2F0FA57CC475E2307AF /* TBInputRelayController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E3DC447E3E8E522565E725B /* TBInputRelayController.swift */; };
+		D1113265E7258E515C199D72 /* TBHybridTiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8FDF572B106D2604F3469E1 /* TBHybridTiles.swift */; };
 		D5E6B5B7B49E740C92010C6F /* TBInputDebugLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 80543A7A5A3B583C1543ABC7 /* TBInputDebugLog.swift */; };
 		D737BBE6957D674414439A43 /* TBBandwidthAllocation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 179283E32B3894E7E75BB573 /* TBBandwidthAllocation.swift */; };
 		D81394631056BA19B9032116 /* TBDisplayProfile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E4C95A1820A99E5DAED17DE /* TBDisplayProfile.swift */; };
@@ -91,7 +94,6 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
-		A01900000000000000000002 /* TBAudioOutputRoute.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TBAudioOutputRoute.swift; sourceTree = "<group>"; };
 		036E14097FA59989FFC456FD /* it.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = it.json; sourceTree = "<group>"; };
 		06BABA1447D1E8DD50A6C2F0 /* TBReceiverDiscovery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TBReceiverDiscovery.swift; sourceTree = "<group>"; };
 		06D011FF8AF7BB6D26EDC25B /* TBAddonStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TBAddonStore.swift; sourceTree = "<group>"; };
@@ -111,6 +113,8 @@
 		20FE01BF2EA2F329442890AD /* TBInputBindingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TBInputBindingsView.swift; sourceTree = "<group>"; };
 		23BD749ED09C88B89F6A1711 /* TBVirtualMediaOutput.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = TBVirtualMediaOutput.h; sourceTree = "<group>"; };
 		29F75A1324A8BA552EAEA001 /* TBMediaSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TBMediaSettingsView.swift; sourceTree = "<group>"; };
+		2E7E9BF10E4051BEF1EC7B6A /* TBAudioOutputRoute.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TBAudioOutputRoute.swift; sourceTree = "<group>"; };
+		36CB701CC261420C00E45519 /* TBSenderSetupView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TBSenderSetupView.swift; sourceTree = "<group>"; };
 		374B5A5AA247C6922BD9AF72 /* TBDisplaySenderAboutView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TBDisplaySenderAboutView.swift; sourceTree = "<group>"; };
 		37515A84B71F4B19C8EB65B4 /* TBInputBindingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TBInputBindingTests.swift; sourceTree = "<group>"; };
 		37CA3EA772C251673B6E8ED8 /* TBCaptureContinuityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TBCaptureContinuityTests.swift; sourceTree = "<group>"; };
@@ -128,6 +132,7 @@
 		59E4D00FB492A41B5218CD52 /* TBAddonManifest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TBAddonManifest.swift; sourceTree = "<group>"; };
 		5C937AED45ED370C2FCBBD9A /* TBCoalescingLatestValueSlotTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TBCoalescingLatestValueSlotTests.swift; sourceTree = "<group>"; };
 		5F483123858B4D340766B37D /* TBIdleFrameRefresh.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TBIdleFrameRefresh.swift; sourceTree = "<group>"; };
+		634693354C6359D8E7E02661 /* TBRGBFrame.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TBRGBFrame.swift; sourceTree = "<group>"; };
 		6579B499CBC11196966318EA /* network-link.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "network-link.json"; sourceTree = "<group>"; };
 		6630386DB9C3D210849E6211 /* TBVirtualDisplayModeMemory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TBVirtualDisplayModeMemory.swift; sourceTree = "<group>"; };
 		695C249DC7568F35101FEB8A /* TBMediaProtocolTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TBMediaProtocolTests.swift; sourceTree = "<group>"; };
@@ -140,7 +145,6 @@
 		9CEA5EB707F01E1708DA9170 /* TBDisplaySenderAutomation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TBDisplaySenderAutomation.swift; sourceTree = "<group>"; };
 		9D063CAADA68CC48C54157FB /* TBDisplaySenderLocalization.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TBDisplaySenderLocalization.swift; sourceTree = "<group>"; };
 		A2A2BF4C28C13EA1E783CFBA /* TBWiredNetwork.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = TBWiredNetwork.m; sourceTree = "<group>"; };
-		7C4D0A11E2B94F6583AA10C2 /* ChromaDoubling.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ChromaDoubling.h; sourceTree = "<group>"; };
 		A32ABEBD5BF8D6CCC41D53CC /* DisplayPower.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = DisplayPower.h; sourceTree = "<group>"; };
 		A3964153C9F34085F90C2C26 /* audio-relay.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "audio-relay.json"; sourceTree = "<group>"; };
 		A3F0782C970AA23871AE73A6 /* TBConfigurationDiagnostics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TBConfigurationDiagnostics.swift; sourceTree = "<group>"; };
@@ -156,6 +160,7 @@
 		C9583EB47BCD79FA719EEA77 /* TBMonitorProtocolTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TBMonitorProtocolTests.swift; sourceTree = "<group>"; };
 		C9AA5BB4EE39D2C6FB37B90F /* zh.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = zh.json; sourceTree = "<group>"; };
 		CA2838C9BD1AC9F9D369209C /* ReceiverDebug.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ReceiverDebug.h; sourceTree = "<group>"; };
+		CC0F12474A1C51F7821A1118 /* ReceiverPowerSettings.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ReceiverPowerSettings.h; sourceTree = "<group>"; };
 		CD235429FA67D231F565C93E /* TBDisplaySenderApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TBDisplaySenderApp.swift; sourceTree = "<group>"; };
 		CDE917D388BB259D8D5ED7E3 /* TBStorageVolumeMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TBStorageVolumeMonitor.swift; sourceTree = "<group>"; };
 		CEB4DF6C72B5C50C29AE6E45 /* TBDisplaySenderBuildInfo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TBDisplaySenderBuildInfo.swift; sourceTree = "<group>"; };
@@ -164,6 +169,7 @@
 		DA01317B43B46B1B323A7008 /* TBMonitorProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TBMonitorProtocol.swift; sourceTree = "<group>"; };
 		DD33D06A2FA6BA7E075A9E46 /* TBDisplaySenderSurfaceViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TBDisplaySenderSurfaceViews.swift; sourceTree = "<group>"; };
 		DFB8219C144AA88D16BB4F59 /* TBDisplaySenderTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = TBDisplaySenderTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		E8FDF572B106D2604F3469E1 /* TBHybridTiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TBHybridTiles.swift; sourceTree = "<group>"; };
 		ED08E3D2FCC8194F8B8185C9 /* TBSenderAutomationParsingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TBSenderAutomationParsingTests.swift; sourceTree = "<group>"; };
 		EF17070AC1C6F9E9F3B4DFDF /* TBInjectedClickStateTrackerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TBInjectedClickStateTrackerTests.swift; sourceTree = "<group>"; };
 		F9944E0DF8328DF81B6C630D /* TBVirtualDevices.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TBVirtualDevices.swift; sourceTree = "<group>"; };
@@ -210,6 +216,7 @@
 				06BABA1447D1E8DD50A6C2F0 /* TBReceiverDiscovery.swift */,
 				1D745691285F0140E0EA8186 /* TBReceiverUpdater.swift */,
 				94F830865BB9CE9ACF52E6B8 /* TBReceiverUpdateView.swift */,
+				36CB701CC261420C00E45519 /* TBSenderSetupView.swift */,
 				CDE917D388BB259D8D5ED7E3 /* TBStorageVolumeMonitor.swift */,
 				F9944E0DF8328DF81B6C630D /* TBVirtualDevices.swift */,
 				6630386DB9C3D210849E6211 /* TBVirtualDisplayModeMemory.swift */,
@@ -245,8 +252,10 @@
 				59E4D00FB492A41B5218CD52 /* TBAddonManifest.swift */,
 				06D011FF8AF7BB6D26EDC25B /* TBAddonStore.swift */,
 				39CE591543EEDE04AA0804C2 /* TBAppLifecycle.swift */,
+				2E7E9BF10E4051BEF1EC7B6A /* TBAudioOutputRoute.swift */,
 				179283E32B3894E7E75BB573 /* TBBandwidthAllocation.swift */,
 				FD6EB41D253E67E350F5E25D /* TBConnectionDiagnostics.swift */,
+				E8FDF572B106D2604F3469E1 /* TBHybridTiles.swift */,
 				5F483123858B4D340766B37D /* TBIdleFrameRefresh.swift */,
 				80543A7A5A3B583C1543ABC7 /* TBInputDebugLog.swift */,
 				4C932E960346E674A0659624 /* TBLocalizationStore.swift */,
@@ -254,9 +263,9 @@
 				DA01317B43B46B1B323A7008 /* TBMonitorProtocol.swift */,
 				51FC26F13D43BF3833F2E9C3 /* TBReceiverPairingCredential.swift */,
 				12AE8A97CC24C5A56636A76A /* TBReceiverUpdateProtocol.swift */,
+				634693354C6359D8E7E02661 /* TBRGBFrame.swift */,
 				1195516FFDA47F69B5E28F22 /* TBScreenCaptureAccess.swift */,
 				4793E5DE5A87ADFAB07FD7EF /* TBSenderSleepState.swift */,
-				A01900000000000000000002 /* TBAudioOutputRoute.swift */,
 				FD7436BFF8619E02A459DDE3 /* TBVideoBandwidthBudget.swift */,
 				7B0B838799E38DACC0006DDE /* TBVideoQualityPolicy.swift */,
 				23BD749ED09C88B89F6A1711 /* TBVirtualMediaOutput.h */,
@@ -319,10 +328,10 @@
 		EC5C3CD2E8BF9290331E4183 /* TargetBridge-Shared */ = {
 			isa = PBXGroup;
 			children = (
-				7C4D0A11E2B94F6583AA10C2 /* ChromaDoubling.h */,
 				A32ABEBD5BF8D6CCC41D53CC /* DisplayPower.h */,
 				4D8F4C362895A93006B26C3A /* LocalConnection.h */,
 				CA2838C9BD1AC9F9D369209C /* ReceiverDebug.h */,
+				CC0F12474A1C51F7821A1118 /* ReceiverPowerSettings.h */,
 				06A7B8965F81826A098F9D6F /* Addons */,
 				E2297DD5219176C3BC211922 /* Languages */,
 				7E21EABAF9B2BFBC450B708E /* scripts */,
@@ -441,7 +450,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "set -euo pipefail\nSTAMP=\"$(date +%Y%m%d%H%M%S)\"\ncat > \"${SRCROOT}/TBDisplaySender/TBDisplaySenderBuildInfo.swift\" <<EOI\nenum TBDisplaySenderBuildInfo {\n    static let marketingVersion = \"3.3.3\"\n    static let buildNumber = \"${STAMP}\"\n    static let versionDisplay = \"\\\\(marketingVersion) + build \\\\(buildNumber)\"\n}\nEOI\n";
+			shellScript = "set -euo pipefail\nSTAMP=\"$(date +%Y%m%d%H%M%S)\"\ncat > \"${SRCROOT}/TBDisplaySender/TBDisplaySenderBuildInfo.swift\" <<EOI\nenum TBDisplaySenderBuildInfo {\n    static let marketingVersion = \"3.3.5\"\n    static let buildNumber = \"${STAMP}\"\n    static let versionDisplay = \"\\\\(marketingVersion) + build \\\\(buildNumber)\"\n}\nEOI\n";
 		};
 		70A15339196BE8FBFE3FE538 /* Bundle Virtual Devices */ = {
 			isa = PBXShellScriptBuildPhase;
@@ -530,6 +539,7 @@
 				4B770D1232C53EF66F011F7F /* TBAddonManifest.swift in Sources */,
 				E81B28F81AE82FF904E0871F /* TBAddonStore.swift in Sources */,
 				BF24EF2B553394DD4E3E3D7E /* TBAppLifecycle.swift in Sources */,
+				8EB69935D93B2D8743A48863 /* TBAudioOutputRoute.swift in Sources */,
 				D737BBE6957D674414439A43 /* TBBandwidthAllocation.swift in Sources */,
 				2E6AA43FAB53F2297796B38C /* TBBandwidthSettingsView.swift in Sources */,
 				2819CE06D15CA7EDD1069062 /* TBConfigurationDiagnostics.swift in Sources */,
@@ -546,6 +556,7 @@
 				A3FD74604472363535D63273 /* TBDisplaySenderSettingsView.swift in Sources */,
 				E9F7A263085592067562F768 /* TBDisplaySenderStatusItemController.swift in Sources */,
 				BB4D986A5A0F32BC1480BD4D /* TBDisplaySenderSurfaceViews.swift in Sources */,
+				D1113265E7258E515C199D72 /* TBHybridTiles.swift in Sources */,
 				C13128CF4573E21F4C3E3E0E /* TBIdleFrameRefresh.swift in Sources */,
 				4C59B780CEA3CC5F563BC86F /* TBInjectedClickStateTracker.swift in Sources */,
 				5A8811B2F7DB1830CBA7B538 /* TBInputBinding.swift in Sources */,
@@ -557,14 +568,15 @@
 				D8636A2EF3332AA4F833B710 /* TBMediaProtocol.swift in Sources */,
 				50D3456CB466803E5537B6AA /* TBMediaSettingsView.swift in Sources */,
 				C2CCAB017BC3CAB1DCFA5CCC /* TBMonitorProtocol.swift in Sources */,
+				B4FD718CC76F3331CE26EC9D /* TBRGBFrame.swift in Sources */,
 				06E4F7B33C77762A5E2CB616 /* TBReceiverDiscovery.swift in Sources */,
 				94954ADCF5816D1DE5C86EC8 /* TBReceiverPairingCredential.swift in Sources */,
 				B998507F374BC8550C13DD6F /* TBReceiverUpdateProtocol.swift in Sources */,
 				7D5C947E879445F0E5A79BC2 /* TBReceiverUpdateView.swift in Sources */,
 				EC611238C5E5E07451D95949 /* TBReceiverUpdater.swift in Sources */,
 				E0BBE604DE43017E0E2C06F8 /* TBScreenCaptureAccess.swift in Sources */,
+				3C4CEDE4C6A9D0861093DCBD /* TBSenderSetupView.swift in Sources */,
 				02082DF52E65D927D83C65DE /* TBSenderSleepState.swift in Sources */,
-				A01900000000000000000001 /* TBAudioOutputRoute.swift in Sources */,
 				812CE4D1E2FDBCC3B564AFD7 /* TBStorageVolumeMonitor.swift in Sources */,
 				F4DDA272D401DA2869C753B2 /* TBVideoBandwidthBudget.swift in Sources */,
 				6EE893A1CEEA14A482BDDEB6 /* TBVideoQualityPolicy.swift in Sources */,
@@ -592,7 +604,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = TargetBridgeSupport/Sender.entitlements;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 20261007.333;
+				CURRENT_PROJECT_VERSION = 20261011.335;
 				ENABLE_HARDENED_RUNTIME = NO;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = TargetBridgeSupport/Info.plist;
@@ -601,7 +613,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 3.3.3;
+				MARKETING_VERSION = 3.3.5;
 				PRODUCT_BUNDLE_IDENTIFIER = com.targetbridge.sender;
 				PRODUCT_NAME = TargetBridge;
 				SDKROOT = macosx;
@@ -617,7 +629,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = TargetBridgeSupport/Sender.entitlements;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 20261007.333;
+				CURRENT_PROJECT_VERSION = 20261011.335;
 				ENABLE_HARDENED_RUNTIME = NO;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = TargetBridgeSupport/Info.plist;
@@ -626,7 +638,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 3.3.3;
+				MARKETING_VERSION = 3.3.5;
 				PRODUCT_BUNDLE_IDENTIFIER = com.targetbridge.sender;
 				PRODUCT_NAME = TargetBridge;
 				SDKROOT = macosx;

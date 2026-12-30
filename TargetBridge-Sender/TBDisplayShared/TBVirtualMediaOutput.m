@@ -5,6 +5,7 @@
 #import <CoreVideo/CoreVideo.h>
 #import <ImageIO/ImageIO.h>
 #import "TBVirtualMediaOutput.h"
+#import "../../VirtualDevices/Camera/Demand.h"
 #include "../../VirtualDevices/Microphone/ring.h"
 
 /* Called exclusively by the independent media transport's serial queue. */
@@ -14,15 +15,26 @@ static CMSimpleQueueRef cameraQueue;
 static CVPixelBufferPoolRef pixelPool;
 static AudioDeviceID microphoneDevice;
 
+// A NULL callback unregisters the client. Some CMIO versions then return
+// noErr with no queue. The producer already checks queue fullness per frame.
+static void cameraQueueChanged(CMIOStreamID stream,void *token,void *context) {
+    (void)stream;(void)token;(void)context;
+}
+static void releaseCameraQueue(CMIOStreamID stream,CMSimpleQueueRef queue) {
+    CMSimpleQueueRef detached=NULL;
+    CMIOStreamCopyBufferQueue(stream,NULL,NULL,&detached);
+    if(detached)CFRelease(detached);
+    if(queue)CFRelease(queue);
+}
+
 static NSData *cmioProperty(CMIOObjectID object,UInt32 selector,UInt32 scope) {
     CMIOObjectPropertyAddress a={selector,scope,kCMIOObjectPropertyElementMain}; UInt32 size=0;
     if(CMIOObjectGetPropertyDataSize(object,&a,0,NULL,&size)!=noErr||size>8192)return nil;
     NSMutableData *data=[NSMutableData dataWithLength:size];
     return CMIOObjectGetPropertyData(object,&a,0,NULL,size,&size,data.mutableBytes)==noErr?data:nil;
 }
-int tb_virtual_camera_start(void) {
-    @autoreleasepool {
-    if(cameraDevice)return 0;
+static CMIODeviceID findCamera(void) {
+    if(cameraDevice)return cameraDevice;
     NSData *devices=cmioProperty(kCMIOObjectSystemObject,kCMIOHardwarePropertyDevices,kCMIOObjectPropertyScopeGlobal);
     const CMIODeviceID *ids=devices.bytes;
     for(NSUInteger i=0;i<devices.length/sizeof(CMIODeviceID);i++) {
@@ -30,28 +42,45 @@ int tb_virtual_camera_start(void) {
         CFStringRef uid=NULL;UInt32 size=sizeof(uid);
         if(CMIOObjectGetPropertyData(ids[i],&a,0,NULL,size,&size,&uid)!=noErr||!uid)continue;
         BOOL match=CFEqual(uid,CFSTR("re.voyage.imac.camera"));CFRelease(uid);if(!match)continue;
-        NSData *streams=cmioProperty(ids[i],kCMIODevicePropertyStreams,kCMIODevicePropertyScopeOutput);
+        return ids[i];
+    }
+    return 0;
+}
+int tb_virtual_camera_demand(void) {
+    @autoreleasepool {
+        CMIODeviceID device=findCamera(); if(!device)return -1;
+        CMIOObjectPropertyAddress a={RV_CAMERA_DEMAND_SELECTOR,kCMIOObjectPropertyScopeGlobal,kCMIOObjectPropertyElementMain};
+        CFStringRef raw=NULL; UInt32 size=sizeof(raw);
+        if(CMIOObjectGetPropertyData(device,&a,0,NULL,size,&size,&raw)!=noErr||!raw||size!=sizeof(raw))return -1;
+        id value=CFBridgingRelease(raw);
+        if(![value isKindOfClass:NSString.class])return -1;
+        return rv_camera_demand_state(value,NSProcessInfo.processInfo.systemUptime);
+    }
+}
+int tb_virtual_camera_start(void) {
+    @autoreleasepool {
+        if(cameraDevice)return 0;
+        CMIODeviceID device=findCamera(); if(!device)return -1;
+        NSData *streams=cmioProperty(device,kCMIODevicePropertyStreams,kCMIODevicePropertyScopeOutput);
         if(streams.length!=sizeof(CMIOStreamID))return -1;
         CMIOStreamID stream;memcpy(&stream,streams.bytes,sizeof(stream));
-        CMSimpleQueueRef queue=NULL;OSStatus status=CMIOStreamCopyBufferQueue(stream,NULL,NULL,&queue);
-        if(status!=noErr||!queue)return (int)(status?:-1);
+        CMSimpleQueueRef queue=NULL;OSStatus status=CMIOStreamCopyBufferQueue(stream,cameraQueueChanged,NULL,&queue);
+        if(status!=noErr||!queue){releaseCameraQueue(stream,queue);return (int)(status?:-1);}
         CVPixelBufferPoolRef pool=NULL;
         CVReturn result=CVPixelBufferPoolCreate(NULL,NULL,(__bridge CFDictionaryRef)@{
             (id)kCVPixelBufferWidthKey:@1280,(id)kCVPixelBufferHeightKey:@720,
             (id)kCVPixelBufferPixelFormatTypeKey:@(kCVPixelFormatType_32BGRA),
             (id)kCVPixelBufferIOSurfacePropertiesKey:@{}},&pool);
-        if(result!=kCVReturnSuccess){CFRelease(queue);return result;}
-        status=CMIODeviceStartStream(ids[i],stream);
-        if(status!=noErr){CFRelease(pool);CFRelease(queue);return (int)status;}
-        cameraDevice=ids[i];cameraStream=stream;cameraQueue=queue;pixelPool=pool;return 0;
-    }
-    return -1;
+        if(result!=kCVReturnSuccess){releaseCameraQueue(stream,queue);return result;}
+        status=CMIODeviceStartStream(device,stream);
+        if(status!=noErr){CFRelease(pool);releaseCameraQueue(stream,queue);return (int)status;}
+        cameraDevice=device;cameraStream=stream;cameraQueue=queue;pixelPool=pool;return 0;
     }
 }
 void tb_virtual_camera_stop(void) {
     if(cameraDevice)CMIODeviceStopStream(cameraDevice,cameraStream);
+    if(cameraQueue){const void *sample;while((sample=CMSimpleQueueDequeue(cameraQueue)))CFRelease(sample);releaseCameraQueue(cameraStream,cameraQueue);cameraQueue=NULL;}
     cameraDevice=0;cameraStream=0;
-    if(cameraQueue){const void *sample;while((sample=CMSimpleQueueDequeue(cameraQueue)))CFRelease(sample);CFRelease(cameraQueue);cameraQueue=NULL;}
     if(pixelPool){CFRelease(pixelPool);pixelPool=NULL;}
 }
 int tb_virtual_camera_push_jpeg(const uint8_t *bytes,size_t size) {
@@ -84,20 +113,7 @@ int tb_virtual_camera_push_jpeg(const uint8_t *bytes,size_t size) {
     status=CMSimpleQueueEnqueue(cameraQueue,sample);if(status!=noErr)CFRelease(sample);return status==noErr?0:1;
     }
 }
-int tb_virtual_camera_present(void) {
-    @autoreleasepool {
-    NSData *devices=cmioProperty(kCMIOObjectSystemObject,kCMIOHardwarePropertyDevices,kCMIOObjectPropertyScopeGlobal);
-    const CMIODeviceID *ids=devices.bytes;
-    for(NSUInteger i=0;i<devices.length/sizeof(CMIODeviceID);i++) {
-        CMIOObjectPropertyAddress a={kCMIODevicePropertyDeviceUID,kCMIOObjectPropertyScopeGlobal,kCMIOObjectPropertyElementMain};
-        CFStringRef uid=NULL;UInt32 size=sizeof(uid);
-        if(CMIOObjectGetPropertyData(ids[i],&a,0,NULL,size,&size,&uid)!=noErr||!uid)continue;
-        BOOL match=CFEqual(uid,CFSTR("re.voyage.imac.camera"));CFRelease(uid);if(match)return 1;
-    }
-    return 0;
-    }
-}
-static AudioDeviceID findAudioDevice(CFStringRef wanted) {
+static AudioDeviceID findMicrophone(void) {
     AudioObjectPropertyAddress list={kAudioHardwarePropertyDevices,kAudioObjectPropertyScopeGlobal,kAudioObjectPropertyElementMain};UInt32 size=0;
     if(AudioObjectGetPropertyDataSize(kAudioObjectSystemObject,&list,0,NULL,&size)!=noErr||size>8192)return 0;
     NSMutableData *data=[NSMutableData dataWithLength:size];
@@ -107,37 +123,40 @@ static AudioDeviceID findAudioDevice(CFStringRef wanted) {
         AudioObjectPropertyAddress a={kAudioDevicePropertyDeviceUID,kAudioObjectPropertyScopeGlobal,kAudioObjectPropertyElementMain};
         CFStringRef uid=NULL;UInt32 bytes=sizeof(uid);
         if(AudioObjectGetPropertyData(ids[i],&a,0,NULL,&bytes,&uid)!=noErr||!uid)continue;
-        BOOL match=CFEqual(uid,wanted);CFRelease(uid);if(match)return ids[i];
+        BOOL match=CFEqual(uid,CFSTR("re.voyage.imac.microphone"));CFRelease(uid);if(match)return ids[i];
     }
     return 0;
 }
-static AudioDeviceID findMicrophone(void) { return findAudioDevice(CFSTR("re.voyage.imac.microphone")); }
-int tb_virtual_microphone_present(void) { @autoreleasepool { return findMicrophone()!=0; } }
-int tb_virtual_speaker_present(void) { @autoreleasepool { return findAudioDevice(CFSTR("re.voyage.imac.speaker"))!=0; } }
-int tb_virtual_speaker_selected(void) {
+int tb_virtual_microphone_demand(void) {
     @autoreleasepool {
-    AudioDeviceID speaker=findAudioDevice(CFSTR("re.voyage.imac.speaker"));if(!speaker)return 0;
-    AudioObjectPropertyAddress a={kAudioHardwarePropertyDefaultOutputDevice,kAudioObjectPropertyScopeGlobal,kAudioObjectPropertyElementMain};
-    AudioDeviceID current=0;UInt32 size=sizeof(current);
-    return AudioObjectGetPropertyData(kAudioObjectSystemObject,&a,0,NULL,&size,&current)==noErr&&current==speaker;
+        AudioDeviceID device=microphoneDevice ?: findMicrophone(); if(!device)return -1;
+        AudioObjectPropertyAddress a={kAudioDevicePropertyDeviceIsRunningSomewhere,kAudioObjectPropertyScopeGlobal,kAudioObjectPropertyElementMain};
+        UInt32 running=0,size=sizeof(running);
+        if(AudioObjectGetPropertyData(device,&a,0,NULL,&size,&running)!=noErr||size!=sizeof(running))return -1;
+        return running==1;
     }
+}
+static OSStatus sendMicrophoneData(AudioDeviceID device, AudioObjectPropertySelector selector, const float *samples, size_t length) {
+    AudioObjectPropertyAddress address={selector,kAudioObjectPropertyScopeGlobal,kAudioObjectPropertyElementMain};
+    CFDataRef payload=CFDataCreate(NULL,(const UInt8 *)samples,(CFIndex)length);
+    if(!payload)return kAudioHardwareUnspecifiedError;
+    OSStatus status=AudioObjectSetPropertyData(device,&address,0,NULL,sizeof(payload),&payload);
+    CFRelease(payload);
+    return status;
 }
 int tb_virtual_microphone_start(void) {
     @autoreleasepool {
     AudioDeviceID device=findMicrophone();if(!device)return -1;
-    AudioObjectPropertyAddress a={RV_MIC_CLEAR,kAudioObjectPropertyScopeGlobal,kAudioObjectPropertyElementMain};UInt32 clear=1;
-    OSStatus status=AudioObjectSetPropertyData(device,&a,0,NULL,sizeof(clear),&clear);
+    OSStatus status=sendMicrophoneData(device,RV_MIC_CLEAR,NULL,0);
     if(status==noErr)microphoneDevice=device;return (int)status;
     }
 }
 void tb_virtual_microphone_stop(void) {
     if(!microphoneDevice)return;
-    AudioObjectPropertyAddress a={RV_MIC_CLEAR,kAudioObjectPropertyScopeGlobal,kAudioObjectPropertyElementMain};UInt32 clear=1;
-    AudioObjectSetPropertyData(microphoneDevice,&a,0,NULL,sizeof(clear),&clear);microphoneDevice=0;
+    sendMicrophoneData(microphoneDevice,RV_MIC_CLEAR,NULL,0);microphoneDevice=0;
 }
 int tb_virtual_microphone_push_pcm(const uint8_t *bytes,size_t size) {
     if(!microphoneDevice||!bytes||size==0||size>1920||size%2)return -1;
     float samples[960];for(size_t i=0;i<size/2;i++){int16_t value=(int16_t)((uint16_t)bytes[i*2]|((uint16_t)bytes[i*2+1]<<8));samples[i]=value/32768.0f;}
-    AudioObjectPropertyAddress a={RV_MIC_PUSH,kAudioObjectPropertyScopeGlobal,kAudioObjectPropertyElementMain};
-    return (int)AudioObjectSetPropertyData(microphoneDevice,&a,0,NULL,(UInt32)(size*2),samples);
+    return (int)sendMicrophoneData(microphoneDevice,RV_MIC_PUSH,samples,(size/2)*sizeof(float));
 }

@@ -155,6 +155,10 @@ enum TBDisplaySenderL10n {
         text("sender.cable_test.none", language)
     }
 
+    static func connectionGroup(_ language: TBDisplaySenderLanguage) -> String {
+        text("sender.section.connection", language)
+    }
+
     static func localTBIP(_ language: TBDisplaySenderLanguage) -> String {
         text("sender.label.local_tb_ip", language)
     }
@@ -180,6 +184,16 @@ enum TBDisplaySenderL10n {
         case .german: return "Lokale Interface-IP"
         case .french: return "IP de l’interface locale"
         case .chinese: return "本地接口 IP"
+        }
+    }
+
+    static func availableLocalInterfaces(_ language: TBDisplaySenderLanguage) -> String {
+        switch language {
+        case .italian: return "Interfacce locali disponibili"
+        case .english: return "Available local interfaces"
+        case .german: return "Verfügbare lokale Schnittstellen"
+        case .french: return "Interfaces locales disponibles"
+        case .chinese: return "可用本地接口"
         }
     }
 
@@ -249,6 +263,8 @@ enum TBDisplaySenderL10n {
             return text("sender.display_profiles.work_5k", language)
         case .lowLatency:
             return text("sender.display_profiles.low_latency", language)
+        case .gigabit1080p60:
+            return text("sender.display_profiles.gigabit_1080p60", language)
         case .presentation:
             return text("sender.display_profiles.presentation", language)
         }
@@ -266,6 +282,10 @@ enum TBDisplaySenderL10n {
         text("sender.stream_hint_2", language)
     }
 
+    static func multiSessionHint(_ language: TBDisplaySenderLanguage) -> String {
+        text("sender.multi_session_hint", language)
+    }
+
     static func discoveryHint(_ language: TBDisplaySenderLanguage) -> String {
         text("sender.discovery_hint", language)
     }
@@ -274,8 +294,20 @@ enum TBDisplaySenderL10n {
         text("sender.section.monitor_session", language)
     }
 
+    static func receiverLabel(_ language: TBDisplaySenderLanguage) -> String {
+        text("sender.label.receiver", language)
+    }
+
     static func virtualDisplayLabel(_ language: TBDisplaySenderLanguage) -> String {
         text("sender.label.virtual_display", language)
+    }
+
+    static func streamLabel(_ language: TBDisplaySenderLanguage) -> String {
+        text("sender.label.stream", language)
+    }
+
+    static func fpsLabel(_ language: TBDisplaySenderLanguage) -> String {
+        text("sender.label.sender_fps", language)
     }
 
     static func captureLabel(_ language: TBDisplaySenderLanguage) -> String {
@@ -534,6 +566,8 @@ extension TBDisplayCapturePreset {
             return TBDisplaySenderL10n.text("sender.preset.compatibility", language)
         case .legacy1080p60:
             return TBDisplaySenderL10n.text("sender.profile.legacy_low_latency", language)
+        case .gigabit1080p60:
+            return TBDisplaySenderL10n.text("sender.display_profiles.gigabit_1080p60", language)
         case .standard1440p:
             return TBDisplaySenderL10n.text("sender.profile.standard", language)
         case .smooth1440p60:
@@ -546,10 +580,6 @@ extension TBDisplayCapturePreset {
             return TBDisplaySenderL10n.text("sender.profile.native_5k", language)
         case .native5k60Experimental:
             return TBDisplaySenderL10n.text("sender.profile.native_5k_60_experimental", language)
-        case .fullChroma1080p60:
-            return TBDisplaySenderL10n.text("sender.profile.full_color", language)
-        case .fullChroma1080p30:
-            return TBDisplaySenderL10n.text("sender.profile.full_color_30", language)
         }
     }
 }

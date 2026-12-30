@@ -14,6 +14,9 @@ enum TBMonitorPacketType: UInt8 {
     case paramSets = 0x20
     case frame = 0x21
     case rawFrame = 0x22   // Uncompressed NV12 planes (raw passthrough mode)
+    case hybridFrame = 0x24 // H.264 AVCC + exact tile revisions
+    case hybridPatchAck = 0x26
+    case hybridPatch = 0x25 // Bounded static RGB tile
     case audioFrame = 0x23
     case heartbeat = 0x30
     case teardown = 0x31
@@ -73,8 +76,9 @@ struct TBMonitorDisplayProfile: Codable {
     var captureWidth: Int
     var captureHeight: Int
     var supportsHEVCDecode: Bool?
+    var supportsHybridTiles: Bool? = nil
+    var supportsRGB444: Bool?
     var supportsRawNV12: Bool?
-    var supportsFullRangeVideo: Bool?
     var inputMonitoringTrusted: Bool?
     var accessibilityTrusted: Bool?
     var supportsDisplayPower: Bool? = nil

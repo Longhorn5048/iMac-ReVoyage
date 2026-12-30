@@ -2,6 +2,7 @@
 import hashlib
 import hmac
 import json
+import os
 from pathlib import Path
 import socket
 import struct
@@ -66,6 +67,14 @@ class MediaServiceTests(unittest.TestCase):
         self.assertTrue(hmac.compare_digest(proof,hmac.new(KEY,nonce+client_nonce+b'ReVoyageMediaReceiverV1',hashlib.sha256).digest()))
         kind,registry=receive(sock);self.assertEqual(kind,0x54);self.assertEqual(len(json.loads(registry)['devices']),2)
         return sock
+
+    @unittest.skipUnless(os.getenv('RV_TEST_TRANSPORT'), 'requires compiled Sender fixture')
+    def test_on_demand_transport(self):
+        subprocess.run([os.environ['RV_TEST_TRANSPORT'], str(self.port)], timeout=65, check=True)
+
+    @unittest.skipUnless(os.getenv('RV_TEST_RESTORE'), 'requires compiled bridge fixture')
+    def test_restore_after_short_probe(self):
+        subprocess.run([os.environ['RV_TEST_RESTORE'], str(self.port)], timeout=25, check=True)
 
     def test_successful_mutual_authentication_heartbeat(self):
         sock=self.paired();send(sock,0x5a);self.assertEqual(receive(sock),(0x5a,b''))

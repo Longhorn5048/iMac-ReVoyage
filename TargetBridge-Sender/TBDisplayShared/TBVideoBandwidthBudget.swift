@@ -1,4 +1,5 @@
 import Foundation
+import VideoToolbox
 
 /// One egress link, one direction. This accounts for application traffic;
 /// it does not claim to shape Finder SMB or other processes.
@@ -82,6 +83,12 @@ struct TBVideoSendGate {
     }
 
     mutating func requireKeyframe() { needsKeyframe = true }
+
+    mutating func noteMissingEncoderOutput(status: OSStatus, flags: VTEncodeInfoFlags) {
+        // A deliberate encoder skip never entered the reference chain. Do not
+        // force a much larger IDR, or clear a pending IDR after real loss.
+        if status != noErr || !flags.contains(.frameDropped) { requireKeyframe() }
+    }
 
     mutating func complete(_ id: UUID) {
         guard let bytes = submissions.removeValue(forKey: id) else { return }

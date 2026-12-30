@@ -30,7 +30,7 @@ Sender 编译最初被沙箱阻断的 Swift 宏服务限制影响，媒体回环
 
 ## 交付与边界
 
-Test8 构建脚本现在从同一工作树替换 Sender、Receiver、HDMI Rescue 和 Media Bridge，包含两端卸载器及 Sender 虚拟设备构建产物；保留已验证 Storage Watcher 和固定依赖源码，旧 Test6/7 ZIP 保持原样。新增 Receiver 卸载器需要先签名再签应用，构建步骤已补齐。最终包路径与哈希记录在 HANDOFF.md。
+Test8 构建脚本现在从同一工作树替换 Sender、Receiver、HDMI Rescue 和 Media Bridge，包含两端卸载器及 Sender 虚拟设备构建产物；保留已验证 Storage Watcher 和固定依赖源码，旧 Test6/7 ZIP 保持原样。新增 Receiver 卸载器需要先签名再签应用，构建步骤已补齐。
 
 以下是原审查列出的功能/证据缺口，不能把本轮代码回归当作已经完成：端到端延迟与长时间音画同步、真实硬解/帧年龄与跨批次积压、颜色与刷新同步、Developer ID 签名激活及第三方应用识别、媒体断线自动恢复/按需采集/设备列表热更新、首次配置与配对管理、MS2130S 在没有 HDMI 时是否持续输出黑帧。未知链路速率也需要目标接口核验。继续遵守未经要求不运行目标机或模拟器的约束。
 

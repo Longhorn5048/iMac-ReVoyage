@@ -2,7 +2,26 @@
 #include <assert.h>
 #include <stdio.h>
 #include <unistd.h>
+#include <Security/Security.h>
+// Exercise a WriteMix finishing between the initial poll and completion of
+// real signature validation. No sleep or thread scheduling assumptions.
+static void (*duringVerification)(void);
+static OSStatus checkAndWrite(SecCodeRef code, SecCSFlags flags, SecRequirementRef requirement) {
+    OSStatus result = SecCodeCheckValidity(code, flags, requirement);
+    if (result == errSecSuccess && duringVerification) duringVerification();
+    return result;
+}
+#define SecCodeCheckValidity checkAndWrite
 #include "driver.c"
+#undef SecCodeCheckValidity
+static void publishDuringVerification(void) {
+    duringVerification = NULL;
+    float samples[960];
+    for (unsigned i=0; i<480; i++) { samples[2*i]=0.5f; samples[2*i+1]=-0.25f; }
+    AudioServerPlugInIOCycleInfo cycle={0};
+    assert(performIO(driver,deviceID,streamID,1,kAudioServerPlugInIOOperationWriteMix,
+                     480,&cycle,samples,NULL)==noErr);
+}
 static unsigned volumeNotifications,muteNotifications,legacyVolumeNotifications,legacyMuteNotifications;
 static OSStatus notify(AudioServerPlugInHostRef h,AudioObjectID o,UInt32 n,const AudioObjectPropertyAddress *a) {
     (void)h;
@@ -108,8 +127,17 @@ int main(void) {
     assert(performIO(driver,deviceID,streamID,1,kAudioServerPlugInIOOperationWriteMix,512,&cycle,source,NULL)==noErr);
     int16_t pcm[960];a.mSelector=RV_SPEAKER_PULL;a.mScope=kAudioObjectPropertyScopeGlobal;
     assert(pcmGet(driver,deviceID,1,&a,0,NULL,sizeof(pcm),&size,pcm)==kAudioHardwareIllegalOperationError);
-    assert(pcmGet(driver,deviceID,getpid(),&a,0,NULL,sizeof(pcm),&size,pcm)==noErr&&size==1920&&pcm[0]==8192&&pcm[1]==-16384);
+    duringVerification = publishDuringVerification;
+    assert(pcmGet(driver,deviceID,getpid(),&a,0,NULL,sizeof(pcm),&size,pcm)==noErr);
+    assert(!duringVerification);
+    assert(size==1920 && pcm[0]==8192 && pcm[1]==-16384);
+    assert(pcmGet(driver,deviceID,getpid(),&a,0,NULL,sizeof(pcm),&size,pcm)==noErr && size==1920);
+    for (int i=0; i<480; i++) {
+        assert(pcm[2*i]==(i<32 ? 8192 : 16384));
+        assert(pcm[2*i+1]==(i<32 ? -16384 : -8192));
+    }
     assert(pcmGet(driver,deviceID,getpid(),&a,0,NULL,sizeof(pcm),&size,pcm)==noErr&&size==128);
+    assert(pcm[62]==16384 && pcm[63]==-8192);
     assert(pcmGet(driver,deviceID,getpid(),&a,0,NULL,sizeof(pcm),&size,pcm)==noErr&&size==0);
     assert(pcmGet(driver,deviceID,getpid(),&a,0,NULL,3,&size,pcm)==kAudioHardwareBadPropertySizeError);
     assert(performIO(driver,deviceID,streamID,1,kAudioServerPlugInIOOperationWriteMix,4097,&cycle,source,NULL)==kAudioHardwareIllegalOperationError);
@@ -155,6 +183,9 @@ int main(void) {
     assert(dataSet(driver,deviceID,1,&a,0,NULL,0,NULL)==kAudioHardwareIllegalOperationError);
     assert(dataSet(driver,deviceID,getpid(),&a,0,NULL,0,NULL)==noErr&&rv_speaker_pull(&ring,pcm,480)==0);
     rv_speaker_write(&ring,source,512,1);atomic_store(&lastWriteTime,0);a.mSelector=RV_SPEAKER_PULL;
+    assert(pcmGet(driver,deviceID,getpid(),&a,0,NULL,sizeof(pcm),&size,pcm)==noErr&&size==0);
+    rv_speaker_write(&ring,source,480,1);
+    atomic_store(&lastWriteTime,mach_absolute_time()-(uint64_t)(ticksPerFrame*9600));
     assert(pcmGet(driver,deviceID,getpid(),&a,0,NULL,sizeof(pcm),&size,pcm)==noErr&&size==0);
     assert(startIO(driver,deviceID,2)==noErr&&stopIO(driver,deviceID,1)==noErr&&atomic_load(&anchor)>0);
     assert(stopIO(driver,deviceID,2)==noErr&&atomic_load(&anchor)==0);

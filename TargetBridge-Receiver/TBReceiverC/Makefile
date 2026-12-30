@@ -27,7 +27,7 @@ CFLAGS   += $(shell $(PKG) --cflags libavcodec libavutil sdl2)
 CFLAGS   += -DTB_RECEIVER_VERSION=\"$(APP_VERSION)\" -DTB_RECEIVER_BUILD=\"$(APP_BUILD)\"
 CFLAGS   += '-DTB_LANGUAGE_SOURCE_DIR="$(abspath ../../TargetBridge-Shared/Languages)"'
 
-LDFLAGS  += $(shell $(PKG) --libs libavcodec libavutil sdl2)
+LDFLAGS  += $(shell $(PKG) --libs libavcodec libavutil sdl2) -lz
 
 UNAME_S  := $(shell uname -s)
 ifeq ($(UNAME_S),Darwin)
@@ -43,9 +43,9 @@ all: $(BIN)
 
 ../../RescueReceiver/DisplaySignalState.o: ../../RescueReceiver/DisplaySignalState.h
 
-src/display.o: src/display.h src/tb_gesture_bridge.h ../../TargetBridge-Shared/ReceiverDebug.h
+src/display.o: src/hybrid_tiles.h src/display.h src/tb_gesture_bridge.h ../../TargetBridge-Shared/ReceiverDebug.h
 
-src/main.o: src/display.h src/decoder.h src/tb_gesture_bridge.h ../../RescueReceiver/DisplaySignalState.h src/control_send.h src/audio_ring.h src/session_auth.h src/receiver_identity.h src/input_permissions.h src/proto.h ../../TargetBridge-Shared/DisplayPower.h
+src/main.o: src/hybrid_tiles.h src/rgb_frame.h src/display.h src/decoder.h src/tb_gesture_bridge.h ../../RescueReceiver/DisplaySignalState.h src/control_send.h src/audio_ring.h src/session_auth.h src/receiver_identity.h src/input_permissions.h src/proto.h ../../TargetBridge-Shared/DisplayPower.h
 src/main.o: ../../TargetBridge-Shared/LocalConnection.h ../../TargetBridge-Shared/ReceiverDebug.h src/stream_stats.h
 
 $(BIN): $(OBJ)
@@ -58,15 +58,12 @@ $(BIN): $(OBJ)
 	$(CC) $(CFLAGS) -fobjc-arc -c -o $@ $<
 
 clean:
-	rm -f $(OBJ) $(BIN) $(TEST_BIN) test_decoder_failures test_session_gate test_display_profile
+	rm -f $(OBJ) $(BIN) $(TEST_BIN) test_decoder_failures test_decoder_tags test_decoder_fallback test_session_gate test_display_profile test_host_power
 
 # Unit tests for the packet parser. net.c is pure POSIX, so this needs no
 # ffmpeg/SDL/pkgconf — it runs anywhere, including CI, with no hardware.
 TEST_CFLAGS = -O2 -g -Wall -Wextra -Wno-unused-parameter -std=c11
-TEST_BIN = test_net_parser test_audio_ring test_session_auth test_control_send test_receiver_identity test_input_permissions test_receiver_debug test_chroma_doubling
-
-test_chroma_doubling: tests/test_chroma_doubling.c ../../TargetBridge-Shared/ChromaDoubling.h
-	$(CC) $(TEST_CFLAGS) tests/test_chroma_doubling.c -o $@ -lm
+TEST_BIN = test_net_parser test_audio_ring test_session_auth test_control_send test_receiver_identity test_input_permissions test_receiver_debug
 
 test_receiver_debug: tests/test_receiver_debug.c src/stream_stats.h ../../TargetBridge-Shared/ReceiverDebug.h
 	$(CC) $(TEST_CFLAGS) -Isrc tests/test_receiver_debug.c -o $@
@@ -93,14 +90,28 @@ test_session_auth: tests/test_session_auth.c src/session_auth.h src/receiver_ide
 test_decoder_failures: tests/test_decoder_failures.c src/decoder.c src/decoder.h
 	$(CC) $(CFLAGS) tests/test_decoder_failures.c -o $@ $(LDFLAGS)
 
-test-decoder: test_decoder_failures
+test_decoder_tags: tests/test_decoder_tags.c src/decoder.c src/decoder.h
+	$(CC) $(CFLAGS) tests/test_decoder_tags.c -o $@ $(LDFLAGS)
+
+test_decoder_fallback: tests/test_decoder_fallback.c src/decoder.c src/decoder.h
+	$(CC) $(CFLAGS) tests/test_decoder_fallback.c -o $@ $(LDFLAGS)
+
+test-decoder: test_decoder_failures test_decoder_tags test_decoder_fallback
 	./test_decoder_failures
+	./test_decoder_tags
+	./test_decoder_fallback
 
 test_session_gate: ../../TargetBridge-Shared/LocalConnection.h ../../TargetBridge-Shared/ReceiverDebug.h src/stream_stats.h tests/test_session_gate.c ../../RescueReceiver/DisplaySignalState.h src/main.c src/session_auth.h src/input_permissions.h ../../TargetBridge-Shared/DisplayPower.h $(filter-out src/main.o,$(OBJ))
 	$(CC) $(CFLAGS) tests/test_session_gate.c $(filter-out src/main.o,$(OBJ)) -o $@ $(LDFLAGS)
 
 test-session-gate: test_session_gate
 	./test_session_gate
+
+test_host_power: tests/test_host_power.m src/tb_gesture_bridge.m src/tb_gesture_bridge.h
+	$(CC) $(TEST_CFLAGS) -fobjc-arc tests/test_host_power.m src/tb_gesture_bridge.m -framework AppKit -framework Foundation -o $@
+
+test-host-power: test_host_power
+	./test_host_power
 
 test: $(TEST_BIN)
 	./test_net_parser
@@ -110,9 +121,8 @@ test: $(TEST_BIN)
 	./test_receiver_identity
 	./test_input_permissions
 	./test_receiver_debug
-	./test_chroma_doubling
 
-.PHONY: all clean test test-decoder test-session-gate
+.PHONY: all clean test test-decoder test-session-gate test-host-power test-display-profile
 
 test_display_profile: tests/test_display_profile.c src/display.c $(filter-out src/main.o src/display.o,$(OBJ))
 	$(CC) $(CFLAGS) tests/test_display_profile.c $(filter-out src/main.o src/display.o,$(OBJ)) -o $@ $(LDFLAGS)

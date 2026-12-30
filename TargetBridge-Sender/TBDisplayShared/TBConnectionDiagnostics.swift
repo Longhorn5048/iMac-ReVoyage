@@ -155,14 +155,33 @@ enum TBWiredConnection {
            let configurations = virtual["Bridge"] as? [String: [String: Any]] {
             for (name, value) in configurations { bridges[name] = value["Interfaces"] as? [String] }
         }
+        let store = SCDynamicStoreCreate(nil, "ReVoyage link state" as CFString, nil, nil)
         return TBConnectionDiagnostics.currentIPv4Interfaces().compactMap { interface in
             guard isWired(name: interface.name, types: types, bridges: bridges) else { return nil }
+            // An unplugged Thunderbolt bridge can retain both IFF_UP and its IPv4 address.
+            if let store,
+               let state = SCDynamicStoreCopyValue(store, "State:/Network/Interface/\(interface.name)/Link" as CFString) as? [String: Any],
+               state["Active"] as? Bool == false { return nil }
             let members = bridges[interface.name] ?? [interface.name]
             let knownSpeeds = members.map { Int(tb_network_link_mbps($0)) }.filter { $0 > 0 }
             return Link(name: interface.name, ip: interface.ip, mbps: knownSpeeds.min() ?? 0, netmask: interface.netmask)
         }
     }
     static func select(host: String, localIP: String?, links: [Link]) throws -> Link {
+        // A saved LAN address cannot scope a self-assigned peer on another link.
+        // Keep an explicit link-local choice when multiple cables are connected.
+        if host.hasPrefix("169.254."), ipv4(host) != nil {
+            let candidates = links.filter { $0.ip.hasPrefix("169.254.") }
+            if let localIP, !localIP.isEmpty, !links.contains(where: { $0.ip == localIP }) {
+                throw Failure.wiredInterfaceRequired
+            }
+            if let selected = candidates.first(where: { $0.ip == localIP }),
+               selected.mbps == 0 || selected.mbps >= 1000 { return selected }
+            let eligible = candidates.filter { $0.mbps == 0 || $0.mbps >= 1000 }
+            if eligible.isEmpty && !candidates.isEmpty { throw Failure.linkTooSlow }
+            guard eligible.count == 1 else { throw Failure.wiredInterfaceRequired }
+            return eligible[0]
+        }
         let link: Link?
         if let localIP, !localIP.isEmpty {
             link = links.first { $0.ip == localIP }
@@ -186,7 +205,13 @@ enum TBWiredConnection {
         parameters.requiredLocalEndpoint = .hostPort(host: NWEndpoint.Host(link.ip), port: .any)
         let scoped = TBConnectionDiagnostics.scopedReceiverHost(receiverIP: host, localIP: link.ip,
             interfaces: [.init(name: link.name, ip: link.ip)])
-        if scoped != host, let ip = IPv4Address(scoped) { return (.ipv4(ip), parameters) }
+        if scoped != host, let ip = IPv4Address(scoped) {
+            // On a multi-interface Mac the default channel flow can stall before
+            // the SYN reaches the peer. Handover uses a socket flow here while
+            // retaining the scoped destination and wired-only source above.
+            parameters.multipathServiceType = .handover
+            return (.ipv4(ip), parameters)
+        }
         return (NWEndpoint.Host(host), parameters)
     }
 }

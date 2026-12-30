@@ -86,6 +86,14 @@ final class TBStorageVolumeMonitor: ObservableObject {
             }
         }
         attempt.start(queue: queue)
+        // A stale route may stay in .waiting indefinitely, or accept TCP but
+        // never deliver the first snapshot. Do not expire an idle healthy list.
+        Task { @MainActor [weak self, weak attempt] in
+            try? await Task.sleep(for: .seconds(12))
+            guard let self, let attempt, self.connection === attempt,
+                  self.generation == expectedGeneration, self.status == .connecting else { return }
+            self.retry(generation: expectedGeneration)
+        }
     }
 
     private func receiveNext(on connection: NWConnection, generation expectedGeneration: UUID) {

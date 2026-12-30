@@ -131,6 +131,20 @@ final class TBWiredConnectionTests: XCTestCase {
         XCTAssertFalse(TBWiredConnection.isWired(name: "bridge1", types: types, bridges: bridges))
         XCTAssertFalse(TBWiredConnection.isWired(name: "bridge9", types: types, bridges: bridges))
     }
+    func testLinkLocalReconnectAvoidsStaleBridgeAndSlowAdapter() throws {
+        let bridge = TBWiredConnection.Link(name: "bridge0", ip: "192.168.2.1", mbps: 0)
+        let cable = TBWiredConnection.Link(name: "en0", ip: "169.254.196.76", mbps: 1000)
+        let slow = TBWiredConnection.Link(name: "en6", ip: "169.254.235.240", mbps: 100)
+        let host = "169.254.10.155"
+        for hint in [nil, bridge.ip, slow.ip] {
+            XCTAssertEqual(try TBWiredConnection.select(host: host, localIP: hint, links: [bridge, slow, cable]), cable)
+        }
+        XCTAssertThrowsError(try TBWiredConnection.select(host: host, localIP: nil, links: [bridge]))
+        let other = TBWiredConnection.Link(name: "bridge1", ip: "169.254.1.2", mbps: 0)
+        XCTAssertThrowsError(try TBWiredConnection.select(host: host, localIP: nil, links: [other, cable]))
+        XCTAssertEqual(try TBWiredConnection.select(host: host, localIP: other.ip, links: [other, cable]), other)
+    }
+
     func testSelectionUsesActualSubnetMask() throws {
         let ethernet = TBWiredConnection.Link(name: "en1", ip: "10.2.1.2", mbps: 1000, netmask: "255.255.0.0")
         let another = TBWiredConnection.Link(name: "en2", ip: "192.168.1.2", mbps: 1000, netmask: "255.255.255.0")

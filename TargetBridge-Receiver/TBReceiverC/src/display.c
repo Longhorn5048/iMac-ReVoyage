@@ -15,6 +15,7 @@
 #include <CoreGraphics/CoreGraphics.h>
 #include <CoreText/CoreText.h>
 #include <SDL.h>
+#include <SDL_syswm.h>
 #include <dlfcn.h>
 #include <math.h>
 #include <IOKit/graphics/IOGraphicsTypes.h>
@@ -36,13 +37,16 @@ struct tb_display {
     CGDirectDisplayID target_display;
     SDL_Renderer *ren;
     SDL_Texture  *tex;
+    SDL_Texture  *hybrid_tex;
+    struct tb_hybrid_state hybrid;
     SDL_Texture  *status_tex;
     SDL_Texture  *debug_tex;
     int           debug_visible, debug_width, debug_height, rescue_override;
     unsigned int  shortcut_held;
     char          debug_line1[768], debug_line2[768];
     int           tex_w, tex_h;
-    int           full_range, tex_full_range;
+    Uint32        tex_format;
+    int           texture_native_filter;
     int           quit;
     int           preferred_fullscreen;
     int           appliance;
@@ -424,7 +428,7 @@ static void tb_disp_rebuild_status_texture(struct tb_display *d,
                                   38.0 * scale,
                                   0.075, 0.09, 0.12, 1.0);
         tb_disp_draw_brand_icon(ctx, icon_x, icon_y, icon_size);
-        tb_disp_draw_text(ctx, "iMac ReVoyage", title_font, 42.0 * scale,
+        tb_disp_draw_text(ctx, "TargetBridge", title_font, 42.0 * scale,
                           center_x - 156.0 * scale, icon_y + icon_size + 74.0 * scale,
                           0.95, 0.98, 0.97);
         tb_disp_draw_text(ctx, "RECEIVER", mono_bold_font, 15.0 * scale,
@@ -448,6 +452,8 @@ static void tb_disp_rebuild_status_texture(struct tb_display *d,
     const CGFloat outer_x = 72.0;
     const CGFloat outer_w = (CGFloat)drawable_w - 144.0;
     const CGFloat top_y = (CGFloat)drawable_h - 176.0;
+    const CGFloat card_gap = 28.0;
+    const CGFloat card_w = (outer_w - card_gap) / 2.0;
 
     tb_disp_draw_text(ctx, tb_i18n_get("receiver.ui.title"), title_font, 28, 72, (CGFloat)drawable_h - 84, 0.95, 0.97, 1.0);
     tb_disp_draw_text(ctx, tb_i18n_get("receiver.ui.subtitle"), body_font, 17, 72, (CGFloat)drawable_h - 118, 0.72, 0.76, 0.84);
@@ -457,25 +463,35 @@ static void tb_disp_rebuild_status_texture(struct tb_display *d,
     tb_disp_draw_text(ctx, tb_i18n_get("receiver.ui.ip_thunderbolt_bridge"), section_font, 15, outer_x, top_y, 0.54, 0.62, 0.76);
     tb_disp_draw_text(ctx, ip, mono_bold_font, 34, outer_x, top_y - 42.0, 0.43, 0.93, 0.60);
 
-    /* Waiting page shows only what is needed to pair: address, status, permissions.
-     * Each card spans the full width (the permission line carries both results)
-     * and both fit above the hints in the 980x620 window at 1x. */
-    const CGFloat card_h = 84.0;
-    const CGFloat status_top = top_y - 126.0;
-    const CGFloat permissions_top = status_top - card_h - 16.0;
-    tb_disp_fill_rect(ctx, outer_x, status_top - card_h, outer_w, card_h, 0.14, 0.15, 0.19, 1.0);
-    tb_disp_fill_rect(ctx, outer_x, permissions_top - card_h, outer_w, card_h, 0.14, 0.15, 0.19, 1.0);
+    const CGFloat info_top = top_y - 126.0;
+    const CGFloat info_h = 194.0;
+    tb_disp_fill_rect(ctx, outer_x, info_top - info_h, card_w, info_h, 0.14, 0.15, 0.19, 1.0);
+    tb_disp_fill_rect(ctx, outer_x + card_w + card_gap, info_top - info_h, card_w, info_h, 0.14, 0.15, 0.19, 1.0);
 
-    tb_disp_draw_text(ctx, tb_i18n_get("receiver.ui.status"), section_font, 15, outer_x + 20.0, status_top - 28.0, 0.54, 0.62, 0.76);
-    tb_disp_draw_text(ctx, status, body_font, 22, outer_x + 20.0, status_top - 62.0, 0.94, 0.96, 0.99);
+    tb_disp_draw_text(ctx, tb_i18n_get("receiver.ui.status"), section_font, 15, outer_x + 20.0, info_top - 34.0, 0.54, 0.62, 0.76);
+    tb_disp_draw_text(ctx, status, body_font, 22, outer_x + 20.0, info_top - 68.0, 0.94, 0.96, 0.99);
+    tb_disp_draw_text(ctx, tb_i18n_get("receiver.ui.sender"), section_font, 14, outer_x + 20.0, info_top - 118.0, 0.54, 0.62, 0.76);
+    tb_disp_draw_text(ctx, sender, body_font, 20, outer_x + 20.0, info_top - 148.0, 0.94, 0.96, 0.99);
 
-    tb_disp_draw_text(ctx, tb_i18n_get("receiver.ui.permissions"), section_font, 15, outer_x + 20.0, permissions_top - 28.0, 0.54, 0.62, 0.76);
-    tb_disp_draw_text(ctx, permissions, body_font, 20, outer_x + 20.0, permissions_top - 62.0, 0.94, 0.96, 0.99);
+    const CGFloat display_x = outer_x + card_w + card_gap + 20.0;
+    tb_disp_draw_text(ctx, tb_i18n_get("receiver.ui.display"), section_font, 15, display_x, info_top - 34.0, 0.54, 0.62, 0.76);
+    tb_disp_draw_text(ctx, panel, zh ? body_font : mono_font, 20, display_x, info_top - 68.0, 0.94, 0.96, 0.99);
+    tb_disp_draw_text(ctx, tb_i18n_get("receiver.ui.stream_profile"), section_font, 14, display_x, info_top - 118.0, 0.54, 0.62, 0.76);
+    tb_disp_draw_text(ctx, mode, zh ? body_font : mono_font, 20, display_x, info_top - 148.0, 0.94, 0.96, 0.99);
 
-    /* Hints sit at the bottom, but never climb into the cards of a short window. */
-    const CGFloat hint_y = fmin(108.0, permissions_top - card_h - 34.0);
-    tb_disp_draw_text(ctx, tb_i18n_get("receiver.ui.help_1"), body_font, 17, 72, hint_y, 0.76, 0.80, 0.88);
-    tb_disp_draw_text(ctx, tb_i18n_get("receiver.ui.help_4"), body_font, 17, 72, hint_y - 30.0, 0.76, 0.80, 0.88);
+    const CGFloat footer_top = info_top - info_h - 28.0;
+    const CGFloat footer_h = 150.0;
+    tb_disp_fill_rect(ctx, outer_x, footer_top - footer_h, outer_w, footer_h, 0.14, 0.15, 0.19, 1.0);
+
+    tb_disp_draw_text(ctx, tb_i18n_get("receiver.ui.language"), section_font, 15, outer_x + 20.0, footer_top - 32.0, 0.54, 0.62, 0.76);
+    tb_disp_draw_text(ctx, language, body_font, 20, outer_x + 20.0, footer_top - 64.0, 0.94, 0.96, 0.99);
+
+    tb_disp_draw_text(ctx, tb_i18n_get("receiver.ui.permissions"), section_font, 15, outer_x + 20.0, footer_top - 102.0, 0.54, 0.62, 0.76);
+    tb_disp_draw_text(ctx, permissions, body_font, 20, outer_x + 20.0, footer_top - 134.0, 0.94, 0.96, 0.99);
+
+    tb_disp_draw_text(ctx, tb_i18n_get("receiver.ui.help_1"), body_font, 17, 72, 138, 0.76, 0.80, 0.88);
+    tb_disp_draw_text(ctx, tb_i18n_get("receiver.ui.help_2"), body_font, 17, 72, 108, 0.76, 0.80, 0.88);
+    tb_disp_draw_text(ctx, tb_i18n_get("receiver.ui.help_4"), body_font, 17, 72, 78, 0.76, 0.80, 0.88);
     }
 
     CGContextRelease(ctx);
@@ -494,12 +510,20 @@ static void tb_disp_rebuild_status_texture(struct tb_display *d,
     free(pixels);
 }
 
+static int tb_disp_yields_to_rescue(const struct tb_display *d) {
+    return d->rescue_override || (d->appliance && (!d->is_connected || d->recovery_pending));
+}
+
 static void tb_disp_refresh_window_mode(struct tb_display *d) {
     if (!d || !d->win) return;
 
     /* The independent UVC app remains visible when the network stream has no
      * decoded frame. A TCP connection alone must not cover the rescue path. */
-    if (d->rescue_override || (d->appliance && (!d->is_connected || d->recovery_pending))) {
+    if (tb_disp_yields_to_rescue(d)) {
+        /* SDL's Cocoa fullscreen path can retain a shielding-level window.
+         * Release fullscreen ownership before yielding to independent Rescue. */
+        if (SDL_GetWindowFlags(d->win) & SDL_WINDOW_FULLSCREEN)
+            SDL_SetWindowFullscreen(d->win, 0);
         SDL_HideWindow(d->win);
         SDL_ShowCursor(SDL_ENABLE);
         if (d->system_cursor_hidden) {
@@ -510,7 +534,8 @@ static void tb_disp_refresh_window_mode(struct tb_display *d) {
     }
 
     if ((d->is_connected || d->is_connecting) && d->preferred_fullscreen) {
-        SDL_SetWindowFullscreen(d->win, SDL_WINDOW_FULLSCREEN_DESKTOP);
+        if ((SDL_GetWindowFlags(d->win) & SDL_WINDOW_FULLSCREEN_DESKTOP) != SDL_WINDOW_FULLSCREEN_DESKTOP)
+            SDL_SetWindowFullscreen(d->win, SDL_WINDOW_FULLSCREEN_DESKTOP);
     } else {
         SDL_SetWindowFullscreen(d->win, 0);
         SDL_SetWindowSize(d->win, 980, 620);
@@ -530,7 +555,7 @@ static void tb_disp_refresh_window_mode(struct tb_display *d) {
         CGDisplayShowCursor(CGMainDisplayID());
         d->system_cursor_hidden = 0;
     }
-    SDL_ShowWindow(d->win);
+    if (SDL_GetWindowFlags(d->win) & SDL_WINDOW_HIDDEN) SDL_ShowWindow(d->win);
 }
 
 static SDL_Renderer *tb_disp_try_renderer(SDL_Window *win, const char *driver) {
@@ -598,9 +623,12 @@ struct tb_display *tb_disp_create(int fullscreen, int appliance) {
             target_index = i; break;
         }
     }
+    /* Cocoa SDL otherwise uses CGShieldingWindowLevel for fullscreen, above
+     * Rescue and authorization dialogs. Fullscreen does not require topmost. */
+    SDL_SetHintWithPriority(SDL_HINT_ALLOW_TOPMOST, "0", SDL_HINT_OVERRIDE);
     Uint32 flags = SDL_WINDOW_HIDDEN | SDL_WINDOW_ALLOW_HIGHDPI | SDL_WINDOW_RESIZABLE;
 
-    d->win = SDL_CreateWindow("iMac ReVoyage Receiver",
+    d->win = SDL_CreateWindow("TargetBridge Receiver",
                               SDL_WINDOWPOS_CENTERED_DISPLAY(target_index), SDL_WINDOWPOS_CENTERED_DISPLAY(target_index),
                               980, 620, flags);
     if (!d->win) {
@@ -618,10 +646,6 @@ struct tb_display *tb_disp_create(int fullscreen, int appliance) {
     }
     SDL_SetYUVConversionMode(SDL_YUV_CONVERSION_BT709);
     SDL_RenderSetLogicalSize(d->ren, 0, 0);
-    /* The sender delivers sRGB. Tagging the window lets macOS convert it with
-     * this panel's own ColorSync profile instead of showing it unmanaged. */
-    const char *color_match = getenv("TB_RECEIVER_COLOR_MATCH");
-    if (!color_match || strcmp(color_match, "0") != 0) tb_window_use_srgb();
 
     /* report which backend SDL picked */
     SDL_RendererInfo info;
@@ -670,6 +694,7 @@ void tb_disp_destroy(struct tb_display *d) {
     }
     tb_disp_destroy_status_texture(d);
     if (d->debug_tex) SDL_DestroyTexture(d->debug_tex);
+    if (d->hybrid_tex) SDL_DestroyTexture(d->hybrid_tex);
     if (d->tex) SDL_DestroyTexture(d->tex);
     if (d->ren) SDL_DestroyRenderer(d->ren);
     if (d->win) SDL_DestroyWindow(d->win);
@@ -678,26 +703,28 @@ void tb_disp_destroy(struct tb_display *d) {
     free(d);
 }
 
-int tb_disp_ensure_texture(struct tb_display *d, int w, int h) {
-    if (d->tex && d->tex_w == w && d->tex_h == h && d->tex_full_range == d->full_range) return 0;
+static int tb_disp_ensure_format(struct tb_display *d, int w, int h, Uint32 format) {
+    if (d->tex && d->tex_w == w && d->tex_h == h && d->tex_format == format) return 0;
+    tb_disp_reset_hybrid(d);
+    if (d->hybrid_tex) { SDL_DestroyTexture(d->hybrid_tex); d->hybrid_tex = NULL; }
     if (d->tex) { SDL_DestroyTexture(d->tex); d->tex = NULL; }
 
-    /* SDL binds the YCbCr shader when the texture is created. Full-range
-     * streams use BT.601 (SDL has no full-range BT.709 shader); the sender
-     * encodes them with the matching matrix. */
-    SDL_SetYUVConversionMode(d->full_range ? SDL_YUV_CONVERSION_JPEG : SDL_YUV_CONVERSION_BT709);
-    d->tex_full_range = d->full_range;
-
-    d->tex = SDL_CreateTexture(d->ren, SDL_PIXELFORMAT_NV12,
+    d->tex = SDL_CreateTexture(d->ren, format,
                                SDL_TEXTUREACCESS_STREAMING, w, h);
     if (!d->tex) {
         fprintf(stderr, "[disp] CreateTexture(NV12): %s\n", SDL_GetError());
         return -1;
     }
+    d->tex_format = format;
     d->tex_w = w;
     d->tex_h = h;
-    fprintf(stderr, "[disp] texture %dx%d NV12 %s\n", w, h, d->full_range ? "full-range BT.601" : "video-range BT.709");
+    d->texture_native_filter = -1;
+    fprintf(stderr, "[disp] texture %dx%d %s\n", w, h, SDL_GetPixelFormatName(format));
     return 0;
+}
+
+int tb_disp_ensure_texture(struct tb_display *d, int w, int h) {
+    return tb_disp_ensure_format(d, w, h, SDL_PIXELFORMAT_NV12);
 }
 
 static void tb_disp_draw_poly_outline(SDL_Renderer *ren, const SDL_Point *pts, int count) {
@@ -1219,7 +1246,32 @@ static void tb_disp_draw_debug(struct tb_display *d) {
 
 static int tb_disp_render_current(struct tb_display *d) {
     if (!d || !d->tex) return 0;
+    int w = 0, h = 0;
+    if (SDL_GetRendererOutputSize(d->ren, &w, &h) < 0) return 0;
+    int native_filter = w == d->tex_w && h == d->tex_h;
+    if (native_filter != d->texture_native_filter) {
+        /* Exact pixel mapping for a native panel; retain smooth resizing for
+         * windowed use and other panel sizes. No display-mode changes here. */
+        if (SDL_SetTextureScaleMode(d->tex, native_filter ? SDL_ScaleModeNearest : SDL_ScaleModeLinear) < 0) return 0;
+        d->texture_native_filter = native_filter;
+        fprintf(stderr, "[disp] video %dx%d -> drawable %dx%d (%s)\n",
+                d->tex_w, d->tex_h, w, h, native_filter ? "1:1" : "scaled");
+    }
     if (SDL_RenderClear(d->ren) < 0 || SDL_RenderCopy(d->ren, d->tex, NULL, NULL) < 0) return 0;
+    if (d->hybrid_tex && d->hybrid.frame.width == (unsigned)d->tex_w && d->hybrid.frame.height == (unsigned)d->tex_h) {
+        if (SDL_SetTextureScaleMode(d->hybrid_tex, native_filter ? SDL_ScaleModeNearest : SDL_ScaleModeLinear) < 0) return 0;
+        unsigned columns = (d->hybrid.frame.width + 255) / 256;
+        for (unsigned i = 0; i < d->hybrid.frame.count; i++) {
+            if (!d->hybrid.valid[i]) continue;
+            SDL_Rect src = {(int)(i % columns)*256, (int)(i / columns)*256, 256, 256};
+            if (src.x + src.w > d->tex_w) src.w = d->tex_w - src.x;
+            if (src.y + src.h > d->tex_h) src.h = d->tex_h - src.y;
+            SDL_Rect dst = {src.x*w/d->tex_w, src.y*h/d->tex_h,
+                (src.x+src.w)*w/d->tex_w - src.x*w/d->tex_w,
+                (src.y+src.h)*h/d->tex_h - src.y*h/d->tex_h};
+            if (SDL_RenderCopy(d->ren, d->hybrid_tex, &src, &dst) < 0) return 0;
+        }
+    }
     tb_disp_draw_cursor(d);
     tb_disp_draw_debug(d);
     SDL_RenderPresent(d->ren);
@@ -1242,10 +1294,6 @@ int tb_disp_end_frame_batch(struct tb_display *d) {
     return 0;
 }
 
-void tb_disp_set_full_range(struct tb_display *d, int full_range) {
-    if (d) d->full_range = full_range ? 1 : 0;
-}
-
 int tb_disp_render_nv12(struct tb_display *d,
                          const uint8_t *y, int y_stride,
                          const uint8_t *uv, int uv_stride,
@@ -1265,6 +1313,53 @@ int tb_disp_render_nv12(struct tb_display *d,
     } else if (!tb_disp_render_current(d)) {
         return -1;
     }
+    return 0;
+}
+
+void tb_disp_reset_hybrid(struct tb_display *d) {
+    if (d) memset(&d->hybrid, 0, sizeof(d->hybrid));
+}
+
+void tb_disp_set_hybrid_frame(struct tb_display *d, const struct tb_hybrid_frame *frame) {
+    if (!d || !frame) return;
+    tb_hybrid_present(&d->hybrid, frame);
+}
+
+int tb_disp_apply_hybrid_patch(struct tb_display *d, const uint8_t *payload, size_t length) {
+    if (!d || !d->tex || d->tex_format != SDL_PIXELFORMAT_NV12 ||
+        d->hybrid.frame.width != (unsigned)d->tex_w || d->hybrid.frame.height != (unsigned)d->tex_h) return -1;
+    /* An ACK may have been delayed; repeat patches are idempotent. */
+    if (length >= 15 && payload && payload[0] == 1) {
+        unsigned tile = tb_hybrid_u16(payload+1);
+        if (tile < d->hybrid.frame.count && d->hybrid.valid[tile] &&
+            tb_hybrid_u64(payload+3) == d->hybrid.frame.versions[tile]) return 0;
+    }
+    unsigned index, w, h;
+    uint8_t *pixels = tb_hybrid_decode_patch(&d->hybrid, payload, length, &index, &w, &h);
+    if (!pixels) return -1;
+    if (!d->hybrid_tex) {
+        d->hybrid_tex = SDL_CreateTexture(d->ren, SDL_PIXELFORMAT_BGRA32,
+                                          SDL_TEXTUREACCESS_STREAMING, d->tex_w, d->tex_h);
+        if (d->hybrid_tex) SDL_SetTextureBlendMode(d->hybrid_tex, SDL_BLENDMODE_NONE);
+    }
+    unsigned columns = (d->hybrid.frame.width+255)/256;
+    SDL_Rect rect = {(int)(index%columns)*256, (int)(index/columns)*256, (int)w, (int)h};
+    int ok = d->hybrid_tex && SDL_UpdateTexture(d->hybrid_tex, &rect, pixels, (int)w*4) == 0;
+    free(pixels);
+    if (!ok) return -1;
+    d->hybrid.valid[index] = 1;
+    if (d->frame_batch_active) d->frame_batch_dirty = 1;
+    else if (!tb_disp_render_current(d)) return -1;
+    return 0;
+}
+
+int tb_disp_render_rgb(struct tb_display *d, const uint8_t *pixels, int w, int h) {
+    if (tb_disp_ensure_format(d, w, h, SDL_PIXELFORMAT_BGRA32) < 0) return -1;
+    if (SDL_UpdateTexture(d->tex, NULL, pixels, w * 4) < 0) return -1;
+    tb_disp_set_connection_state(d, 1);
+    d->last_video_frame_time = SDL_GetTicks();
+    if (d->frame_batch_active) d->frame_batch_dirty = 1;
+    else if (!tb_disp_render_current(d)) return -1;
     return 0;
 }
 
@@ -1443,6 +1538,16 @@ unsigned int tb_disp_poll_actions(struct tb_display *d) {
         }
     }
     if (d->quit) actions |= TB_DISP_ACTION_QUIT;
+    // Cocoa can restore the waiting window after SDL has already hidden it
+    // (activation or asynchronous exit from fullscreen). Only touch our window.
+    if (d->win && tb_disp_yields_to_rescue(d)) {
+        if (!(SDL_GetWindowFlags(d->win) & SDL_WINDOW_HIDDEN))
+            tb_disp_refresh_window_mode(d);
+        SDL_SysWMinfo info = {0};
+        SDL_GetVersion(&info.version);
+        if (SDL_GetWindowWMInfo(d->win, &info) && info.subsystem == SDL_SYSWM_COCOA)
+            tb_window_order_out_if_visible(info.info.cocoa.window);
+    }
     return actions;
 }
 
@@ -1537,7 +1642,7 @@ void tb_disp_set_rescue_override(struct tb_display *d, int active) {
     if (!d || d->rescue_override == !!active) return;
     d->rescue_override = !!active;
     tb_disp_refresh_window_mode(d);
-    if (!active && (d->is_connected || !d->appliance)) SDL_RaiseWindow(d->win);
+    if (!active && ((!d->recovery_pending && d->is_connected) || !d->appliance)) SDL_RaiseWindow(d->win);
 }
 
 int tb_disp_has_keyboard_focus(struct tb_display *d) {
@@ -1603,6 +1708,7 @@ void tb_disp_render_status(struct tb_display *d,
     if (!d || !d->ren || !d->win) return;
 
     tb_disp_set_connection_state(d, 0);
+    if (tb_disp_yields_to_rescue(d)) return;
 
     if (!ip) ip = tb_i18n_get("receiver.network.not_detected");
     if (!status) status = tb_i18n_get("receiver.status.waiting_for_sender");
@@ -1658,6 +1764,7 @@ void tb_disp_render_connecting(struct tb_display *d) {
     if (!d || !d->ren || !d->win) return;
 
     tb_disp_set_connecting_state(d, 1);
+    if (tb_disp_yields_to_rescue(d)) return;
 
     int drawable_w = 0;
     int drawable_h = 0;
@@ -1678,7 +1785,7 @@ void tb_disp_render_connecting(struct tb_display *d) {
                                        drawable_w, drawable_h, 1);
     }
 
-    SDL_SetWindowTitle(d->win, "iMac ReVoyage Receiver — Connecting");
+    SDL_SetWindowTitle(d->win, "TargetBridge Receiver — Connecting");
     SDL_RenderClear(d->ren);
     if (d->status_tex) SDL_RenderCopy(d->ren, d->status_tex, NULL, NULL);
     tb_disp_draw_connecting_spinner(d, drawable_w, drawable_h);

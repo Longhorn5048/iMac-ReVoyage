@@ -15,6 +15,16 @@ int main(void) {
     assert(initialize(driver,&mock)==noErr);
     assert(atomic_is_lock_free(&ring.stamp[0])&&atomic_is_lock_free(&ring.bits[0]));
     UInt32 size=0,integer=0;AudioObjectPropertyAddress a={kAudioDevicePropertyStreams,kAudioObjectPropertyScopeInput,kAudioObjectPropertyElementMain};
+    AudioObjectPropertyAddress owned={kAudioObjectPropertyOwnedObjects,kAudioObjectPropertyScopeGlobal,kAudioObjectPropertyElementMain};
+    AudioClassID classes[]={kAudioControlClassID,kAudioStreamClassID};
+    assert(dataSize(driver,deviceID,0,&owned,sizeof(classes[0]),classes,&size)==noErr&&size==0);
+    assert(dataGet(driver,deviceID,0,&owned,sizeof(classes),classes,sizeof(integer),&size,&integer)==noErr&&size==4&&integer==streamID);
+    assert(dataSize(driver,kAudioObjectPlugInObject,0,&owned,sizeof(classes),classes,&size)==noErr&&size==0);
+    AudioClassID deviceClass=kAudioDeviceClassID;
+    assert(dataGet(driver,kAudioObjectPlugInObject,0,&owned,sizeof(deviceClass),&deviceClass,4,&size,&integer)==noErr&&size==4&&integer==deviceID);
+    assert(dataSize(driver,deviceID,0,&owned,1,classes,&size)==kAudioHardwareBadPropertySizeError);
+    owned.mSelector=kAudioDevicePropertyIsHidden;
+    assert(dataGet(driver,deviceID,0,&owned,0,NULL,4,&size,&integer)==noErr&&size==4&&integer==0);
     assert(dataGet(driver,deviceID,0,&a,0,NULL,4,&size,&integer)==noErr&&integer==streamID&&size==4);
     a.mScope=kAudioObjectPropertyScopeOutput;assert(dataSize(driver,deviceID,0,&a,0,NULL,&size)==noErr&&size==0);
     a.mSelector=kAudioDevicePropertyStreamConfiguration;UInt32 bufferSize=0;assert(dataSize(driver,deviceID,0,&a,0,NULL,&bufferSize)==noErr);
@@ -23,6 +33,27 @@ int main(void) {
     a.mSelector=kAudioDevicePropertyNominalSampleRate;Float64 rate=0;assert(dataGet(driver,deviceID,0,&a,0,NULL,sizeof(rate),&size,&rate)==noErr&&rate==48000);
     assert(dataGet(driver,deviceID,0,&a,0,NULL,1,&size,&integer)==kAudioHardwareBadPropertySizeError);
     a.mSelector=RV_MIC_PUSH;float input[480]={0};assert(dataSet(driver,deviceID,getpid(),&a,0,NULL,sizeof(input),input)==kAudioHardwareIllegalOperationError);
+    a.mScope=kAudioObjectPropertyScopeGlobal;
+    assert(dataSize(driver,deviceID,0,&a,0,NULL,&size)==noErr&&size==sizeof(CFDataRef));
+    a.mSelector=kAudioObjectPropertyCustomPropertyInfoList;
+    AudioServerPlugInCustomPropertyInfo info[2];
+    assert(dataGet(driver,deviceID,0,&a,0,NULL,sizeof(info),&size,info)==noErr&&size==sizeof(info));
+    assert(info[0].mSelector==RV_MIC_PUSH&&info[1].mSelector==RV_MIC_CLEAR);
+    for(int i=0;i<2;i++)assert(info[i].mPropertyDataType==kAudioServerPlugInCustomPropertyDataTypeCFPropertyList);
+    float pcm[961]={.25f},decoded[960];UInt32 frames;
+    CFDataRef payload=CFDataCreate(NULL,(const UInt8 *)pcm,960*sizeof(float));
+    assert(decodePayload(false,sizeof(payload),&payload,decoded,&frames)==noErr&&frames==960&&decoded[0]==.25f);
+    assert(decodePayload(true,sizeof(payload),&payload,decoded,&frames)==kAudioHardwareBadPropertySizeError);
+    assert(decodePayload(false,0,&payload,decoded,&frames)==kAudioHardwareBadPropertySizeError);
+    CFRelease(payload);
+    CFStringRef wrong=CFSTR("wrong type");
+    assert(decodePayload(false,sizeof(wrong),&wrong,decoded,&frames)==kAudioHardwareIllegalOperationError);
+    for(int bytes=0;bytes<=3844;bytes+=1922) {
+        payload=CFDataCreate(NULL,(const UInt8 *)pcm,bytes);
+        assert(decodePayload(false,sizeof(payload),&payload,decoded,&frames)==kAudioHardwareBadPropertySizeError);
+        if(!bytes)assert(decodePayload(true,sizeof(payload),&payload,decoded,&frames)==noErr&&frames==0);
+        CFRelease(payload);
+    }
     assert(startIO(driver,deviceID,1)==noErr);Float64 sample;UInt64 tick,seed;
     assert(timestamp(driver,deviceID,1,&sample,&tick,&seed)==noErr&&tick>0&&seed>1);
     rv_mic_write(&ring,100,.25f);assert(rv_mic_read(&ring,100)==.25f&&rv_mic_read(&ring,101)==0);

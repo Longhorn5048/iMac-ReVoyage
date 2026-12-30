@@ -7,6 +7,8 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
+#include <poll.h>
+#include <netinet/tcp.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -164,10 +166,21 @@ static void serve_client(int client_fd, const char key[65]) {
         return;
     }
     fprintf(stderr, "[storage-watcher] paired Sender connected\n");
+    // One client owns the watcher. Reclaim it even if the volume list never
+    // changes and a cable pull leaves no FIN to read.
+    int idle = 15, interval = 5, probes = 3;
+    setsockopt(client_fd, SOL_SOCKET, SO_KEEPALIVE, &no_sigpipe, sizeof(no_sigpipe));
+    setsockopt(client_fd, IPPROTO_TCP, TCP_KEEPALIVE, &idle, sizeof(idle));
+    setsockopt(client_fd, IPPROTO_TCP, TCP_KEEPINTVL, &interval, sizeof(interval));
+    setsockopt(client_fd, IPPROTO_TCP, TCP_KEEPCNT, &probes, sizeof(probes));
     char *previous_json = NULL;
     while (gRunning) {
         if (!send_snapshot(client_fd, &previous_json)) break;
-        for (int second = 0; second < 5 && gRunning; second++) sleep(1);
+        // After authentication this channel only sends snapshots. Readability
+        // means EOF or unexpected input, neither belongs to a live subscription.
+        struct pollfd peer = {.fd = client_fd, .events = POLLIN};
+        int result = poll(&peer, 1, 5000);
+        if (result > 0 || (result < 0 && errno != EINTR)) break;
     }
     free(previous_json);
     fprintf(stderr, "[storage-watcher] Sender connection closed\n");

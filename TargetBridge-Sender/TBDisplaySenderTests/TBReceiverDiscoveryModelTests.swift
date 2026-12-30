@@ -7,6 +7,27 @@ import XCTest
 /// determines whether traffic goes over the bridge or the LAN.
 final class TBReceiverDiscoveryModelTests: XCTestCase {
 
+    func testReconnectFollowsReceiverIdentityAfterAddressChanges() {
+        let old = makeReceiver(serviceName: "old-name", preferredIP: "169.254.1.2")
+        var moved = makeReceiver(serviceName: "new-name", preferredIP: "169.254.9.9")
+        moved.receiverID = "imac-identity"
+        XCTAssertEqual(TBReceiverReconnectSelection.receiver(in: [old, moved], selectedID: old.id,
+            identity: "imac-identity", address: old.preferredIP), moved)
+        XCTAssertNil(TBReceiverReconnectSelection.receiver(in: [old], selectedID: old.id,
+            identity: "imac-identity", address: old.preferredIP), "Never follow an old IP to a different iMac")
+    }
+
+    func testLegacyReconnectUsesStableServiceNameAndRejectsAmbiguity() {
+        let moved = makeReceiver(serviceName: "My iMac", preferredIP: "192.168.3.4")
+        XCTAssertEqual(TBReceiverReconnectSelection.receiver(in: [moved], selectedID: "My iMac|192.168.1.2",
+            identity: nil, address: "192.168.1.2"), moved)
+        let duplicate = makeReceiver(serviceName: "My iMac", preferredIP: "192.168.5.6")
+        XCTAssertNil(TBReceiverReconnectSelection.receiver(in: [moved, duplicate], selectedID: "My iMac|192.168.1.2",
+            identity: nil, address: "192.168.1.2"))
+        XCTAssertNil(TBReceiverReconnectSelection.receiver(in: [moved], selectedID: "Other iMac|192.168.1.2",
+            identity: nil, address: "192.168.1.2"))
+    }
+
     private func makeReceiver(
         serviceName: String = "TargetBridge Test-iMac",
         receiverName: String = "Test-iMac",

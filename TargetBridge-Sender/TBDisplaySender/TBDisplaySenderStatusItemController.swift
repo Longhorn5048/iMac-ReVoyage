@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import Carbon
 
 @MainActor
 final class TBDisplaySenderStatusItemController: NSObject {
@@ -8,6 +9,8 @@ final class TBDisplaySenderStatusItemController: NSObject {
     private var cancellables = Set<AnyCancellable>()
     private var hasActivated = false
     private var openMainWindow: (() -> Void)?
+    nonisolated(unsafe) private var reconnectHotKey: EventHotKeyRef?
+    nonisolated(unsafe) private var hotKeyHandler: EventHandlerRef?
 
     init(service: TBDisplaySenderService) {
         self.service = service
@@ -17,6 +20,8 @@ final class TBDisplaySenderStatusItemController: NSObject {
     }
 
     deinit {
+        if let reconnectHotKey { UnregisterEventHotKey(reconnectHotKey) }
+        if let hotKeyHandler { RemoveEventHandler(hotKeyHandler) }
         let item = statusItem
         DispatchQueue.main.async { [item] in
             if let item {
@@ -36,7 +41,8 @@ final class TBDisplaySenderStatusItemController: NSObject {
 
         service.objectWillChange
             .sink { [weak self] _ in
-                self?.refreshStatusItem()
+                // Published notifications precede their new values.
+                DispatchQueue.main.async { [weak self] in self?.refreshStatusItem() }
             }
             .store(in: &cancellables)
     }
@@ -53,6 +59,7 @@ final class TBDisplaySenderStatusItemController: NSObject {
         if let openMainWindow { self.openMainWindow = openMainWindow }
         guard !hasActivated else { return }
         hasActivated = true
+        registerReconnectShortcut()
         syncVisibility(showsMenuBarIcon: service.showsMenuBarIcon, hidesDockIcon: service.hidesDockIcon)
     }
 
@@ -87,7 +94,7 @@ final class TBDisplaySenderStatusItemController: NSObject {
         guard statusItem == nil else { return }
 
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        item.button?.image = NSImage(systemSymbolName: "display.2", accessibilityDescription: "iMac ReVoyage")
+        item.button?.image = NSImage(systemSymbolName: "display.2", accessibilityDescription: "TargetBridge")
         item.button?.imagePosition = .imageOnly
         item.button?.toolTip = TBDisplaySenderL10n.topBarToolTip(service.language)
 
@@ -110,13 +117,48 @@ final class TBDisplaySenderStatusItemController: NSObject {
 
     private func refreshStatusItem() {
         guard let item = statusItem else { return }
-        item.button?.toolTip = TBDisplaySenderL10n.topBarToolTip(service.language)
+        let symbol = service.anyStreaming ? "display.2" :
+            (service.anyConnected ? "link.circle.fill" : (service.anyRecovering ? "arrow.triangle.2.circlepath" : "display"))
+        let base = NSImage(systemSymbolName: symbol, accessibilityDescription: service.summaryStatusText())
+        // A check badge remains visible in monochrome menu bars too.
+        if service.anyStreaming || service.anyConnected {
+            let image = NSImage(size: NSSize(width: 28, height: 18), flipped: false) { rect in
+                base?.draw(in: NSRect(x: 0, y: 1, width: 19, height: 16))
+                NSImage(systemSymbolName: "checkmark.circle.fill", accessibilityDescription: nil)?
+                    .draw(in: NSRect(x: 17, y: 0, width: 11, height: 11))
+                return true
+            }
+            image.isTemplate = true
+            item.button?.image = image
+        } else { item.button?.image = base }
+        item.button?.toolTip = service.summaryStatusText()
+    }
+
+    private func registerReconnectShortcut() {
+        var eventType = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        let installed = InstallEventHandler(GetApplicationEventTarget(), { _, event, context in
+            guard let event, let context else { return OSStatus(eventNotHandledErr) }
+            var key = EventHotKeyID()
+            guard GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
+                nil, MemoryLayout<EventHotKeyID>.size, nil, &key) == noErr,
+                key.signature == 0x52565243, key.id == 1 else { return OSStatus(eventNotHandledErr) }
+            let controller = Unmanaged<TBDisplaySenderStatusItemController>.fromOpaque(context).takeUnretainedValue()
+            TBLog.connection.notice("Global reconnect shortcut received")
+            Task { @MainActor [weak controller] in controller?.service.reconnectAll(force: true) }
+            return noErr
+        }, 1, &eventType, Unmanaged.passUnretained(self).toOpaque(), &hotKeyHandler)
+        guard installed == noErr else { return }
+        let result = RegisterEventHotKey(UInt32(kVK_ANSI_R), UInt32(cmdKey | optionKey | controlKey),
+            EventHotKeyID(signature: 0x52565243, id: 1), GetApplicationEventTarget(), 0, &reconnectHotKey)
+        service.setReconnectShortcutAvailable(result == noErr)
+        if result == noErr { TBLog.connection.notice("Global reconnect shortcut registered") }
+        if result != noErr { TBLog.connection.error("Reconnect shortcut registration failed: \(result, privacy: .public)") }
     }
 
     private func rebuildMenuItems(in menu: NSMenu) {
         menu.removeAllItems()
 
-        let titleItem = NSMenuItem(title: "iMac ReVoyage", action: nil, keyEquivalent: "")
+        let titleItem = NSMenuItem(title: "TargetBridge", action: nil, keyEquivalent: "")
         titleItem.isEnabled = false
         menu.addItem(titleItem)
 
@@ -147,6 +189,22 @@ final class TBDisplaySenderStatusItemController: NSObject {
         openItem.target = self
         menu.addItem(openItem)
 
+        let reconnect = NSMenuItem(title: TBDisplaySenderL10n.text("sender.reconnect", service.language),
+            action: #selector(reconnectAll), keyEquivalent: "")
+        reconnect.target = self
+        reconnect.isEnabled = service.canReconnect
+        menu.addItem(reconnect)
+        let force = NSMenuItem(title: TBDisplaySenderL10n.text("sender.force_reconnect", service.language),
+            action: #selector(forceReconnectAll), keyEquivalent: "r")
+        force.keyEquivalentModifierMask = [.command, .option, .control]
+        force.target = self
+        force.isEnabled = service.canReconnect
+        menu.addItem(force)
+        let setup = NSMenuItem(title: TBDisplaySenderL10n.text("sender.setup.title", service.language),
+            action: #selector(showSetup), keyEquivalent: "")
+        setup.target = self
+        menu.addItem(setup)
+
         let addItem = NSMenuItem(
             title: TBDisplaySenderL10n.addSessionButton(service.language),
             action: #selector(addSession),
@@ -161,7 +219,7 @@ final class TBDisplaySenderStatusItemController: NSObject {
             keyEquivalent: ""
         )
         stopAllItem.target = self
-        stopAllItem.isEnabled = service.anyConnected
+        stopAllItem.isEnabled = service.sessions.contains { $0.canStopSession }
         menu.addItem(stopAllItem)
 
         let dockItem = NSMenuItem(
@@ -221,6 +279,22 @@ final class TBDisplaySenderStatusItemController: NSObject {
     private func stopAll() {
         runAfterMenuDismissal { [service] in
             service.stopAll()
+        }
+    }
+
+    @objc private func reconnectAll() {
+        runAfterMenuDismissal { [service] in service.reconnectAll() }
+    }
+
+    @objc private func forceReconnectAll() {
+        runAfterMenuDismissal { [service] in service.reconnectAll(force: true) }
+    }
+
+    @objc private func showSetup() {
+        runAfterMenuDismissal { [weak self] in
+            self?.openMainWindow?()
+            self?.service.showingSetup = true
+            NSApp.activate(ignoringOtherApps: true)
         }
     }
 

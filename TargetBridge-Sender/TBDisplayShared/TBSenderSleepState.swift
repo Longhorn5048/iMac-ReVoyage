@@ -9,31 +9,28 @@ struct TBSenderSleepState {
     private(set) var needsResume = false
     var isSleeping: Bool { systemSleeping || screensSleeping }
 
-    mutating func sleep(system: Bool, activeSession: Bool) {
+    /// Only the first notification for each kind of sleep needs a power packet.
+    /// A connection established while dark can still require recovery on wake.
+    @discardableResult
+    mutating func sleep(system: Bool, activeSession: Bool) -> Bool {
+        let alreadySleeping = system ? systemSleeping : isSleeping
         if system { systemSleeping = true } else { screensSleeping = true }
         needsResume = needsResume || activeSession
+        return !alreadySleeping
     }
 
     /// Returns true only for a transition out of sleep; unlock notifications
     /// must not trigger a second restart or override a manual display-off.
-    ///
-    /// A system power-on also fires for background (dark) wakes, where the
-    /// panels stay off. `displaysAwake == false` keeps the session asleep so
-    /// the iMac is not lit for a picture that will not come.
-    mutating func wake(system: Bool, displaysAwake: Bool = true) -> Bool {
-        let wasSleeping = isSleeping
-        if system { systemSleeping = false; screensSleeping = !displaysAwake }
-        else { screensSleeping = false }
-        return wasSleeping && !isSleeping
-    }
-
-    /// HID idle time keeps counting from the last real input, so input that
-    /// is newer than the sleep can only come from the person waking the Mac.
-    static func userActiveSinceSleep(hidIdle: TimeInterval, sinceSleep: TimeInterval) -> Bool {
-        hidIdle.isFinite && sinceSleep.isFinite && hidIdle >= 0 && hidIdle < sinceSleep
+    @discardableResult
+    mutating func wake(system: Bool) -> Bool {
+        guard system == systemSleeping, isSleeping else { return false }
+        systemSleeping = false
+        screensSleeping = false
+        return true
     }
 
     mutating func resumed() { needsResume = false }
+    mutating func requestResume() { needsResume = true }
     mutating func cancelResume() { needsResume = false }
 }
 
@@ -106,6 +103,18 @@ final class TBSystemPowerObserver {
 /// A TCP connection may remain nominally ready while the peer has reaped it.
 /// Bound each wake attempt rather than waiting for Network's eventual timeout.
 struct TBSenderWakeRecovery {
+    private(set) var nextAttemptAt: Double = 0
+    private var retryDelay: Double = 1
+
+    func canAttempt(at now: Double) -> Bool { now >= nextAttemptAt }
+
+    /// Keep waiting for a late Receiver without retrying a refused connection
+    /// every second indefinitely. User Stop owns cancellation, not a deadline.
+    mutating func beganAttempt(at now: Double) {
+        nextAttemptAt = now + retryDelay
+        retryDelay = min(retryDelay * 2, 15)
+    }
+
     static func shouldReconnect(elapsed: Double, requiresPowerAck: Bool,
                                 powerConfirmed: Bool, captureReady: Bool) -> Bool {
         (elapsed >= 8 && requiresPowerAck && !powerConfirmed) ||

@@ -38,16 +38,18 @@ import plistlib,sys
 from pathlib import Path
 camera,microphone,team,root,speaker=map(Path,sys.argv[1:])
 team=sys.argv[3]
-common={'CFBundleVersion':'1','CFBundleShortVersionString':'1.0','LSMinimumSystemVersion':'14.0'}
-c={**common,'CFBundleIdentifier':'com.targetbridge.sender.camera','CFBundleExecutable':'ReVoyageCamera',
+common={'CFBundleVersion':'2','CFBundleShortVersionString':'1.1','LSMinimumSystemVersion':'14.0'}
+c={**common,'CFBundleVersion':'3','CFBundleShortVersionString':'1.2',
+   'CFBundleIdentifier':'com.targetbridge.sender.camera','CFBundleExecutable':'ReVoyageCamera',
    'CFBundleName':'ReVoyage Camera','CFBundlePackageType':'SYSX','ReVoyageSigningTeam':team,
    'CMIOExtension':{'CMIOExtensionMachServiceName':team+'.com.targetbridge.sender.camera'},
    'NSSystemExtensionUsageDescription':'Use the paired iMac camera as a camera on this Mac.'}
-m={**common,'CFBundleIdentifier':'com.targetbridge.sender.microphone','CFBundleExecutable':'ReVoyageMicrophone',
+m={**common,'CFBundleVersion':'3','CFBundleShortVersionString':'1.2',
+   'CFBundleIdentifier':'com.targetbridge.sender.microphone','CFBundleExecutable':'ReVoyageMicrophone',
    'CFBundleName':'ReVoyage Microphone','CFBundlePackageType':'BNDL',
    'CFPlugInDynamicRegistration':False,'CFPlugInFactories':{'27BC05E6-4135-4D62-9D58-30D6A17F64F7':'ReVoyageMicrophoneFactory'},
    'CFPlugInTypes':{'443ABAB8-E7B3-491A-B985-BEB9187030DB':['27BC05E6-4135-4D62-9D58-30D6A17F64F7']}}
-s={**common,'CFBundleVersion':'3','CFBundleShortVersionString':'1.2',
+s={**common,'CFBundleVersion':'4','CFBundleShortVersionString':'1.3',
    'CFBundleIdentifier':'com.targetbridge.sender.speaker','CFBundleExecutable':'ReVoyageSpeaker',
    'CFBundleName':'ReVoyage iMac Speakers','CFBundlePackageType':'BNDL',
    'CFPlugInDynamicRegistration':False,'CFPlugInFactories':{'71086170-0F73-40C4-A7D7-9EA9CE8F0585':'ReVoyageSpeakerFactory'},

@@ -1,4 +1,5 @@
 import XCTest
+import VideoToolbox
 @testable import TargetBridge
 
 final class TBVideoBandwidthBudgetTests: XCTestCase {
@@ -64,6 +65,42 @@ final class TBVideoBandwidthBudgetTests: XCTestCase {
         XCTAssertEqual(TBVideoSendGate.boundedQueueLimit(0), 1)
         XCTAssertEqual(TBVideoSendGate.boundedQueueLimit(3), 3)
         XCTAssertEqual(TBVideoSendGate.boundedQueueLimit(Int.max), 8)
+    }
+
+    func testMotionBurstsDoNotForceAnIDRAfterEachEncoderSkip() throws {
+        let preset = TBDisplayProfile.lowLatency.settings.capturePreset
+        var gate = TBVideoSendGate(maxPackets: preset.maxPendingVideoPackets, maxBytes: 2 * 1024 * 1024)
+        var limiter = TBPacketRateLimiter(mbps: preset.videoProtectionMbps, burstBytes: gate.maxBytes, now: 0)
+        var keyframes = 0
+        for frame in 0..<180 {
+            // Three GOPs with short bursts of rate-control skips. The next
+            // delta still references the previous delivered frame.
+            let phase = frame % 60
+            if (20...40).contains(phase) && phase.isMultiple(of: 4) {
+                gate.noteMissingEncoderOutput(status: noErr, flags: [.asynchronous, .frameDropped])
+                continue
+            }
+            let keyframe = phase == 0 || gate.needsKeyframe
+            if keyframe { keyframes += 1 }
+            let bytes = keyframe ? 900_000 : 165_000
+            XCTAssertTrue(limiter.admit(bytes: bytes, now: Double(frame) / 60))
+            let ticket = try XCTUnwrap(gate.admit(bytes: bytes, keyframe: keyframe))
+            gate.complete(ticket)
+        }
+        XCTAssertEqual(keyframes, 3)
+        XCTAssertEqual(gate.pendingBytes, 0)
+    }
+
+    func testOnlyConfirmedSkipsCanKeepAnIntactReferenceChain() throws {
+        var gate = TBVideoSendGate(maxPackets: 1, maxBytes: 1000)
+        let failures: [(OSStatus, VTEncodeInfoFlags)] = [(noErr, []), (kVTParameterErr, .frameDropped)]
+        for (status, flags) in failures {
+            let key = try XCTUnwrap(gate.admit(bytes: 900, keyframe: true))
+            gate.complete(key)
+            gate.noteMissingEncoderOutput(status: status, flags: flags)
+            gate.noteMissingEncoderOutput(status: noErr, flags: .frameDropped)
+            XCTAssertNil(gate.admit(bytes: 100, keyframe: false), "A later skip cannot undo reference loss")
+        }
     }
 
     func testDroppedReferenceSuppressesDependentFramesUntilNewKeyframe() throws {

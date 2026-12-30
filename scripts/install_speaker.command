@@ -1,8 +1,8 @@
 #!/bin/zsh
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-for APP in "$HOME/Applications/iMac ReVoyage Sender.app" \
-           "/Applications/iMac ReVoyage Sender.app" \
+for APP in "/Applications/iMac ReVoyage Sender.app" \
+           "$HOME/Applications/iMac ReVoyage Sender.app" \
            "$SCRIPT_DIR/iMac ReVoyage Sender.app"; do
     HELPER="$APP/Contents/MacOS/ReVoyageSpeakerInstaller"
     if [[ -x "$HELPER" && -d "$APP/Contents/Resources/ReVoyageSpeaker.driver" ]]; then

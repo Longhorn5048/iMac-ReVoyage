@@ -61,8 +61,11 @@ while True:
             raise
         time.sleep(0.1)
 
-with client:
-    client.settimeout(5)
+# A closed client must not monopolize the service while volumes stay unchanged.
+for attempt in range(2):
+    if attempt:
+        client = socket.create_connection(("127.0.0.1", 54322), timeout=2)
+    client.settimeout(3)
     packet_type, nonce = read_packet(client)
     assert packet_type == 0x41 and len(nonce) == 32, "invalid storage challenge"
     digest = hmac.new(key, nonce + b"ReVoyageStorageMonitorV1", hashlib.sha256).digest()
@@ -73,5 +76,6 @@ with client:
     snapshot = json.loads(payload)
     assert snapshot.get("schemaVersion") == 1
     assert isinstance(snapshot.get("volumes"), list) and len(snapshot["volumes"]) <= 32
+    client.close()
     print(f"Storage watcher handshake passed; snapshot schema 1 with {len(snapshot['volumes'])} removable volume(s).")
 PY

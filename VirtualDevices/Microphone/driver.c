@@ -60,15 +60,29 @@ static OSStatus value(AudioObjectID object,const AudioObjectPropertyAddress *a,U
     UInt32 integer=0; Float64 rate=48000; CFStringRef string=NULL; const void *bytes=NULL; UInt32 count=4;
     AudioValueRange range={48000,48000}; AudioStreamRangedDescription ranged={format,{48000,48000}};
     AudioBufferList buffers={1,{{1,0,NULL}}};
-    AudioServerPlugInCustomPropertyInfo custom[2]={{RV_MIC_PUSH,kAudioServerPlugInCustomPropertyDataTypeNone,kAudioServerPlugInCustomPropertyDataTypeNone},
-        {RV_MIC_CLEAR,kAudioServerPlugInCustomPropertyDataTypeNone,kAudioServerPlugInCustomPropertyDataTypeNone}};
+    AudioServerPlugInCustomPropertyInfo custom[2]={{RV_MIC_PUSH,kAudioServerPlugInCustomPropertyDataTypeCFPropertyList,kAudioServerPlugInCustomPropertyDataTypeNone},
+        {RV_MIC_CLEAR,kAudioServerPlugInCustomPropertyDataTypeCFPropertyList,kAudioServerPlugInCustomPropertyDataTypeNone}};
     switch(a->mSelector) {
         case kAudioObjectPropertyBaseClass: integer=object==kAudioObjectPlugInObject?kAudioObjectClassID:object==deviceID?kAudioObjectClassID:kAudioObjectClassID;break;
         case kAudioObjectPropertyClass:integer=object==kAudioObjectPlugInObject?kAudioPlugInClassID:object==deviceID?kAudioDeviceClassID:kAudioStreamClassID;break;
         case kAudioObjectPropertyOwner:integer=object==kAudioObjectPlugInObject?kAudioObjectUnknown:object==deviceID?kAudioObjectPlugInObject:deviceID;break;
         case kAudioObjectPropertyName:string=CFSTR("ReVoyage — iMac Microphone");break;
         case kAudioObjectPropertyManufacturer:string=CFSTR("iMac ReVoyage");break;
-        case kAudioObjectPropertyOwnedObjects:integer=object==kAudioObjectPlugInObject?deviceID:streamID; count=object==streamID||!inputScope(a)?0:4;break;
+        case kAudioObjectPropertyOwnedObjects: {
+            // HAL can request only controls. Never return the input stream as a control.
+            if(qualifierSize&&(!qualifier||qualifierSize%sizeof(AudioClassID)))return kAudioHardwareBadPropertySizeError;
+            count=0;
+            if(object==streamID||(object==deviceID&&!inputScope(a)))break;
+            integer=object==kAudioObjectPlugInObject?deviceID:streamID;
+            AudioClassID child=integer==deviceID?kAudioDeviceClassID:kAudioStreamClassID;
+            if(!qualifierSize)count=sizeof(AudioObjectID);
+            for(UInt32 offset=0;offset<qualifierSize;offset+=sizeof(AudioClassID)) {
+                AudioClassID requested;
+                memcpy(&requested,(const UInt8 *)qualifier+offset,sizeof(requested));
+                if(requested==kAudioObjectClassID||requested==child){count=sizeof(AudioObjectID);break;}
+            }
+            break;
+        }
         case kAudioPlugInPropertyBundleID:if(object!=kAudioObjectPlugInObject)return kAudioHardwareUnknownPropertyError;string=CFSTR("com.targetbridge.sender.microphone");break;
         case kAudioPlugInPropertyDeviceList:if(object!=kAudioObjectPlugInObject)return kAudioHardwareUnknownPropertyError;integer=deviceID;break;
         case kAudioPlugInPropertyTranslateUIDToDevice:
@@ -80,6 +94,7 @@ static OSStatus value(AudioObjectID object,const AudioObjectPropertyAddress *a,U
         case kAudioDevicePropertyRelatedDevices:integer=deviceID;break;
         case kAudioDevicePropertyClockDomain:integer=0;break;
         case kAudioDevicePropertyDeviceIsAlive:integer=1;break;
+        case kAudioDevicePropertyIsHidden:if(object!=deviceID)return kAudioHardwareUnknownPropertyError;integer=0;break;
         case kAudioDevicePropertyDeviceIsRunning:integer=atomic_load(&ioUsers)>0;break;
         case kAudioDevicePropertyDeviceCanBeDefaultDevice:integer=inputScope(a);break;
         case kAudioDevicePropertyDeviceCanBeDefaultSystemDevice:integer=0;break;
@@ -101,7 +116,10 @@ static OSStatus value(AudioObjectID object,const AudioObjectPropertyAddress *a,U
         case kAudioStreamPropertyVirtualFormat:case kAudioStreamPropertyPhysicalFormat:bytes=&format;count=sizeof(format);break;
         case kAudioStreamPropertyAvailableVirtualFormats:case kAudioStreamPropertyAvailablePhysicalFormats:bytes=&ranged;count=sizeof(ranged);break;
         case kAudioObjectPropertyCustomPropertyInfoList:if(object!=deviceID)return kAudioHardwareUnknownPropertyError;bytes=custom;count=sizeof(custom);break;
-        case RV_MIC_PUSH:case RV_MIC_CLEAR:if(object!=deviceID)return kAudioHardwareUnknownPropertyError;count=0;break;
+        case RV_MIC_PUSH:case RV_MIC_CLEAR:
+            if(object!=deviceID)return kAudioHardwareUnknownPropertyError;
+            *size=sizeof(CFDataRef);
+            return out?kAudioHardwareIllegalOperationError:noErr;
         default:return kAudioHardwareUnknownPropertyError;
     }
     if(string){bytes=&string;count=sizeof(string);}else if(!bytes)bytes=&integer;
@@ -130,19 +148,33 @@ static Boolean trustedSender(pid_t pid) {
         SecRequirementCreateWithString(text,kSecCSDefaultFlags,&requirement)==errSecSuccess&&SecCodeCheckValidity(code,kSecCSDefaultFlags,requirement)==errSecSuccess;
     if(code)CFRelease(code);if(requirement)CFRelease(requirement);CFRelease(attributes);CFRelease(number);CFRelease(text);return valid;
 }
+// The HAL marshals CF property lists across processes. A clear has an empty payload.
+static OSStatus decodePayload(Boolean clear, UInt32 size, const void *data, float samples[960], UInt32 *frames) {
+    CFDataRef payload=NULL;
+    if(!data||size!=sizeof(payload))return kAudioHardwareBadPropertySizeError;
+    memcpy(&payload,data,sizeof(payload));
+    if(!payload||CFGetTypeID(payload)!=CFDataGetTypeID())return kAudioHardwareIllegalOperationError;
+    CFIndex length=CFDataGetLength(payload);
+    if(clear ? length!=0 : (length<=0||length>960*(CFIndex)sizeof(float)||length%sizeof(float)))
+        return kAudioHardwareBadPropertySizeError;
+    if(length)memcpy(samples,CFDataGetBytePtr(payload),(size_t)length);
+    *frames=(UInt32)(length/sizeof(float));
+    return noErr;
+}
 static OSStatus dataSet(AudioServerPlugInDriverRef self,AudioObjectID object,pid_t pid,const AudioObjectPropertyAddress *a,UInt32 q,const void *qualifier,UInt32 size,const void *data) {
     (void)q;(void)qualifier;
     if(self!=driver||object!=deviceID||!a)return kAudioHardwareBadObjectError;
     if(a->mSelector!=RV_MIC_PUSH&&a->mSelector!=RV_MIC_CLEAR)return kAudioHardwareUnknownPropertyError;
     if(!trustedSender(pid))return kAudioHardwareIllegalOperationError;
+    float samples[960];UInt32 inputFrames;
+    OSStatus status=decodePayload(a->mSelector==RV_MIC_CLEAR,size,data,samples,&inputFrames);
+    if(status!=noErr)return status;
     pthread_mutex_lock(&stateLock);
     if(a->mSelector==RV_MIC_CLEAR){rv_mic_clear(&ring);nextWrite=0;pthread_mutex_unlock(&stateLock);return noErr;}
-    if(!data||!size||size>960*sizeof(float)||size%sizeof(float)){pthread_mutex_unlock(&stateLock);return kAudioHardwareBadPropertySizeError;}
     uint64_t base=atomic_load(&anchor);if(!base){pthread_mutex_unlock(&stateLock);return noErr;}
     uint64_t now=mach_absolute_time();uint64_t target=(uint64_t)((now-base)/ticksPerFrame)+960;
     if(!nextWrite||nextWrite+960<target||nextWrite>target+1920)nextWrite=target;
-    const float *samples=data;
-    UInt32 inputFrames=size/4, outputFrames=inputFrames;
+    UInt32 outputFrames=inputFrames;
     // Correct small clock drift gently; reserve discontinuous resync for a
     // genuine outage. Network arrival jitter within 10 ms is absorbed.
     if(inputFrames>1){if(nextWrite+480<target)++outputFrames;else if(nextWrite>target+480)--outputFrames;}

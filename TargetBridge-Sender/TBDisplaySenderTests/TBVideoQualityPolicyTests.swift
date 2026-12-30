@@ -5,6 +5,174 @@ import VideoToolbox
 @testable import TargetBridge
 
 final class TBVideoQualityPolicyTests: XCTestCase {
+    func testLowLatencyMirrorLeavesRoomForMotionWithoutIncreasingBandwidth() {
+        let mirror = TBDisplayProfile.lowLatency.settings
+        let preset = mirror.capturePreset
+        var settings = TBCustomVideoSettings()
+        XCTAssertEqual(mirror.captureSource, .desktopMirror)
+        XCTAssertTrue(preset.prioritizeSpeed)
+        XCTAssertFalse(settings.prefersLowLatencyRateControl(for: preset, codecType: kCMVideoCodecType_H264),
+                       "The Catalina receiver must be able to initialize H.264 hardware decoding")
+        XCTAssertTrue(settings.prefersLowLatencyRateControl(for: .gigabit1080p60, codecType: kCMVideoCodecType_H264))
+        XCTAssertFalse(settings.prefersLowLatencyRateControl(for: preset, codecType: kCMVideoCodecType_HEVC))
+        XCTAssertNil(settings.maximumFrameQP(for: preset))
+        XCTAssertEqual(settings.targetBitRate(for: preset), 80_000_000)
+        XCTAssertEqual(settings.reservationMbps(for: preset), 100)
+        XCTAssertEqual(settings.maximumFrameQP(for: .compatible1080p30), 18)
+
+        settings.enabled = true
+        settings.maximumQP = 14
+        XCTAssertFalse(settings.prefersLowLatencyRateControl(for: preset, codecType: kCMVideoCodecType_H264))
+        XCTAssertEqual(settings.maximumFrameQP(for: preset), 14, "Respect explicit detail settings")
+        settings.prioritizeMotion = true
+        settings.maximumQP = 0
+        XCTAssertTrue(settings.prefersLowLatencyRateControl(for: preset, codecType: kCMVideoCodecType_H264))
+        XCTAssertNil(settings.maximumFrameQP(for: preset))
+    }
+
+    func testHybridUsesHardwareMotionBudgetAndRGBSource() throws {
+        var settings = TBCustomVideoSettings()
+        settings.enabled = true; settings.color = .hybrid; settings.codec = .hevc
+        settings.bitrateMbps = 400; settings.maximumQP = 10
+        XCTAssertEqual(settings.targetBitRate(for: .gigabit1080p60), 120_000_000)
+        XCTAssertEqual(settings.reservationMbps(for: .gigabit1080p60), 200)
+        XCTAssertNil(settings.maximumFrameQP(for: .gigabit1080p60))
+        XCTAssertEqual(settings.codecType(for: .gigabit1080p60, receiverHEVC: false, senderHEVC: false), kCMVideoCodecType_H264)
+        XCTAssertEqual(settings.effectiveColor.pixelFormat, kCVPixelFormatType_32BGRA)
+        XCTAssertEqual(try JSONDecoder().decode(TBCustomVideoSettings.self, from: JSONEncoder().encode(settings)), settings)
+    }
+
+    func testCustomSettingsDefaultsBoundsAndCodecSelection() throws {
+        var settings = TBCustomVideoSettings()
+        XCTAssertEqual(settings.targetBitRate(for: .gigabit1080p60), 120_000_000)
+        settings.enabled = true
+        settings.bitrateMbps = 900
+        settings.maximumQP = -1
+        XCTAssertEqual(settings.normalized.bitrateMbps, 400)
+        XCTAssertEqual(settings.normalized.maximumQP, 10)
+        XCTAssertEqual(settings.reservationMbps(for: .compatible1080p30), 500)
+        settings.codec = .hevc
+        XCTAssertNil(settings.codecType(for: .compatible1080p30, receiverHEVC: false, senderHEVC: true))
+        settings.color = .rgb444
+        XCTAssertNotNil(settings.codecType(for: .compatible1080p30, receiverHEVC: false, senderHEVC: false))
+        XCTAssertEqual(settings.effectiveColor.pixelFormat, kCVPixelFormatType_32BGRA)
+        XCTAssertEqual(try JSONDecoder().decode(TBCustomVideoSettings.self, from: JSONEncoder().encode(settings)), settings)
+        settings.enabled = false
+        XCTAssertEqual(settings.effectiveColor, .standard)
+    }
+
+    func testLosslessRGBFrameRateChoiceDrivesPresetAndReservation() throws {
+        var settings = TBCustomVideoSettings()
+        settings.enabled = true
+        settings.color = .rgb444
+        // The 30 fps default keeps the measured-compression budget it shipped with.
+        XCTAssertEqual(settings.rgb444FrameRate, .fps30)
+        XCTAssertEqual(settings.reservationMbps(for: .compatible1080p30), 200)
+        XCTAssertEqual(TBRGB444FrameRate.fps30.capturePreset, .compatible1080p30)
+
+        settings.rgb444FrameRate = .fps60
+        XCTAssertEqual(settings.reservationMbps(for: .legacy1080p60), 700)
+        XCTAssertEqual(TBRGB444FrameRate.fps60.capturePreset, .legacy1080p60)
+        XCTAssertEqual(TBRGB444FrameRate.fps60.expectedFrameRate, 60)
+        // A 60 fps reservation must not change how 4:2:0 modes are budgeted.
+        settings.color = .standard
+        XCTAssertEqual(settings.reservationMbps(for: .legacy1080p60), 200)
+
+        let decoded = try JSONDecoder().decode(TBCustomVideoSettings.self, from: JSONEncoder().encode(settings))
+        XCTAssertEqual(decoded.rgb444FrameRate, .fps60)
+    }
+
+    func testLosslessRGBSettingsFromOlderBuildsStillDecode() throws {
+        // Builds before the frame-rate choice persisted no rgb444FrameRate key.
+        let legacy = #"{"enabled":true,"bitrateMbps":160,"codec":"automatic","color":"rgb444","maximumQP":18,"prioritizeMotion":false}"#
+        let settings = try JSONDecoder().decode(TBCustomVideoSettings.self, from: Data(legacy.utf8))
+        XCTAssertEqual(settings.rgb444FrameRate, .fps30)
+        XCTAssertEqual(settings.reservationMbps(for: .compatible1080p30), 200)
+    }
+
+    func testGigabitTrialKeepsH264AndLetsRateControlProtectFrameRate() {
+        XCTAssertEqual(TBVideoQualityPolicy.codec(for: .gigabit1080p60, receiverHEVC: true, senderHEVC: true), kCMVideoCodecType_H264)
+        XCTAssertNil(TBVideoQualityPolicy.maximumFrameQP(for: .gigabit1080p60))
+        XCTAssertFalse(TBVideoQualityPolicy.ladder.contains(.gigabit1080p60))
+        var policy = TBVideoQualityPolicy(panelWidth: 1920, panelHeight: 1080, receiverHEVC: true, senderHEVC: true, now: 0)
+        for time in 0...150 {
+            XCTAssertNil(policy.consume(metrics(time, poor: true), preset: .gigabit1080p60, now: Double(time)))
+        }
+    }
+
+    func testOptionalLowLatencyFallbackAndFinalFailure() {
+        var attempts: [Bool] = []
+        let fallback = TBVideoQualityPolicy.createEncoder(preferLowLatency: true) { enabled in
+            attempts.append(enabled)
+            return enabled ? kVTPropertyNotSupportedErr : noErr
+        }
+        XCTAssertEqual(attempts, [true, false])
+        XCTAssertEqual(fallback.status, noErr)
+        XCTAssertFalse(fallback.lowLatency)
+        attempts = []
+        let accepted = TBVideoQualityPolicy.createEncoder(preferLowLatency: true) { enabled in
+            attempts.append(enabled); return noErr
+        }
+        XCTAssertEqual(attempts, [true])
+        XCTAssertTrue(accepted.lowLatency)
+        let failure = TBVideoQualityPolicy.createEncoder(preferLowLatency: false) { _ in kVTVideoEncoderNotAvailableNowErr }
+        XCTAssertEqual(failure.status, kVTVideoEncoderNotAvailableNowErr)
+    }
+
+    func testRejectedHigherBitRateFallsBackWithoutExceedingSmallerReservations() {
+        var attempts: [Int] = []
+        let fallback = TBVideoQualityPolicy.configureBitRate(preset: .gigabit1080p60, requested: 120_000_000) { value in
+            attempts.append(value); return value > 80_000_000 ? kVTParameterErr : noErr
+        }
+        XCTAssertEqual(attempts, [120_000_000, 80_000_000])
+        XCTAssertEqual(fallback.status, noErr)
+        XCTAssertEqual(fallback.bitRate, 80_000_000)
+        attempts = []
+        let restricted = TBVideoQualityPolicy.configureBitRate(preset: .gigabit1080p60, requested: 40_000_000) { value in
+            attempts.append(value); return kVTParameterErr
+        }
+        XCTAssertEqual(attempts, [40_000_000])
+        XCTAssertEqual(restricted.status, kVTParameterErr)
+    }
+
+    func testWrappedBGRAHasExplicitSRGBAnd709Metadata() throws {
+        var source: CVPixelBuffer?
+        XCTAssertEqual(CVPixelBufferCreate(nil, 16, 16, kCVPixelFormatType_32BGRA, nil, &source), noErr)
+        let pixels = try XCTUnwrap(source)
+        TBVideoQualityPolicy.attachSDRColorContract(to: pixels)
+        func attachment(_ key: CFString) -> CFTypeRef? {
+            CVBufferCopyAttachment(pixels, key, nil)
+        }
+        XCTAssertTrue(CFEqual(try XCTUnwrap(attachment(kCVImageBufferColorPrimariesKey)), kCVImageBufferColorPrimaries_ITU_R_709_2))
+        XCTAssertTrue(CFEqual(try XCTUnwrap(attachment(kCVImageBufferTransferFunctionKey)), kCVImageBufferTransferFunction_sRGB))
+        XCTAssertTrue(CFEqual(try XCTUnwrap(attachment(kCVImageBufferYCbCrMatrixKey)), kCVImageBufferYCbCrMatrix_ITU_R_709_2))
+        XCTAssertNotNil(attachment(kCVImageBufferCGColorSpaceKey))
+    }
+    func testMirrorDiagnosticsUseBackingPixelsRatherThanLooksLikeResolution() {
+        let retina = TBCaptureGeometry(desktopWidth: 1920, desktopHeight: 1080,
+            sourceWidth: 3840, sourceHeight: 2160, streamWidth: 1920, streamHeight: 1080,
+            panelWidth: 1920, panelHeight: 1080)
+        XCTAssertTrue(retina.sourceIsScaled)
+        XCTAssertFalse(retina.receiverIsScaled)
+        XCTAssertEqual(retina.hintKey, "sender.capture.geometry.source_scaled")
+        XCTAssertEqual(retina.values["source"], "3840 × 2160")
+    }
+
+    func testMirrorDiagnosticsSeparateNativeCaptureFromReceiverResizing() {
+        let native = TBCaptureGeometry(desktopWidth: 1920, desktopHeight: 1080,
+            sourceWidth: 1920, sourceHeight: 1080, streamWidth: 1920, streamHeight: 1080,
+            panelWidth: 1920, panelHeight: 1080)
+        XCTAssertFalse(native.sourceIsScaled)
+        XCTAssertFalse(native.receiverIsScaled)
+        XCTAssertEqual(native.hintKey, "sender.capture.geometry.matched")
+        let resized = TBCaptureGeometry(desktopWidth: 2560, desktopHeight: 1440,
+            sourceWidth: 2560, sourceHeight: 1440, streamWidth: 2560, streamHeight: 1440,
+            panelWidth: 1920, panelHeight: 1080)
+        XCTAssertFalse(resized.sourceIsScaled)
+        XCTAssertTrue(resized.receiverIsScaled)
+        XCTAssertEqual(resized.hintKey, "sender.capture.geometry.output_scaled")
+    }
+
     func metrics(_ time: Int, poor: Bool, hardware: Int = 1) -> TBMonitorReceiverMetrics {
         TBMonitorReceiverMetrics(hardwareDecode: hardware, raw: false, received: UInt64(time * 60), uploaded: UInt64(time * 60), submitted: UInt64(time * (poor ? 20 : 60)), sinceSubmitMs: 0, audioBytes: 0, decodeErrors: 0)
     }

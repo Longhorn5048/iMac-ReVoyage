@@ -208,8 +208,12 @@ static OSStatus dataGet(AudioServerPlugInDriverRef self,AudioObjectID object,pid
             if(!trustedSender(pid)){pthread_mutex_unlock(&stateLock);return kAudioHardwareIllegalOperationError;}
             verifiedPID=pid;verifiedAt=now;
         }
+        // WriteMix can publish while trustedSender is running. Age the
+        // snapshot *after* verification and never flush a later arrival.
+        uint64_t end=atomic_load_explicit(&ring.end,memory_order_acquire);
         uint64_t last=atomic_load_explicit(&lastWriteTime,memory_order_acquire);
-        if(!last||now<last||now-last>(uint64_t)(ticksPerFrame*7200))rv_speaker_discard(&ring);
+        uint64_t readTime=mach_absolute_time();
+        if(!last||readTime-last>(uint64_t)(ticksPerFrame*7200))ring.cursor=end;
         int16_t pcm[RV_SPEAKER_PULL_FRAMES*2];
         uint32_t frames=rv_speaker_pull(&ring,pcm,RV_SPEAKER_PULL_FRAMES);
         // Only CFString/CFPropertyList custom values cross the HAL process
@@ -299,8 +303,9 @@ static OSStatus performIO(AudioServerPlugInDriverRef self,AudioObjectID object,A
     if(operation!=kAudioServerPlugInIOOperationWriteMix)return noErr;
     uint32_t bits=atomic_load(&gainBits);float gain;memcpy(&gain,&bits,4);
     if(atomic_load(&muted))gain=0;
-    rv_speaker_write(&ring,mainBuffer,frames,gain);
+    // Publish the timestamp before the release store to ring.end.
     atomic_store_explicit(&lastWriteTime,mach_absolute_time(),memory_order_release);
+    rv_speaker_write(&ring,mainBuffer,frames,gain);
     return noErr;
 }
 static AudioServerPlugInDriverInterface interface={.QueryInterface=query,.AddRef=retain,.Release=release,.Initialize=initialize,

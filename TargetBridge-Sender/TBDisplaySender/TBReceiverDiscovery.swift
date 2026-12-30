@@ -58,6 +58,24 @@ struct TBDiscoveredReceiver: Identifiable, Equatable {
     }
 }
 
+enum TBReceiverReconnectSelection {
+    static func receiver(in receivers: [TBDiscoveredReceiver], selectedID: String,
+                         identity: String?, address: String) -> TBDiscoveredReceiver? {
+        if let identity {
+            return receivers.first { $0.receiverID == identity }
+        }
+        if let selected = receivers.first(where: { $0.id == selectedID }) { return selected }
+        // Older Receivers used serviceName|IP as identity. The service name
+        // survives an address change; do not match a different named machine.
+        if let separator = selectedID.lastIndex(of: "|") {
+            let name = String(selectedID[..<separator])
+            let matches = receivers.filter { $0.serviceName == name }
+            if matches.count == 1 { return matches.first }
+        }
+        return receivers.first { [$0.preferredIP, $0.thunderboltIP, $0.networkIP].contains(address) && !address.isEmpty }
+    }
+}
+
 final class TBReceiverDiscovery: NSObject, ObservableObject {
     @Published private(set) var receivers: [TBDiscoveredReceiver] = []
 

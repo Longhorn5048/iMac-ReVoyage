@@ -2,6 +2,23 @@ import XCTest
 @testable import TargetBridge
 
 final class TBDisplayProfileTests: XCTestCase {
+    func testGigabitTrialUsesNativeExtendedDesktopAndKeepsAudioAvailable() {
+        let settings = TBDisplayProfile.gigabit1080p60.settings
+        XCTAssertEqual(settings.captureSource, .extendedDesktop)
+        XCTAssertEqual(settings.capturePreset, .gigabit1080p60)
+        XCTAssertTrue(settings.matchRenderToStream)
+        XCTAssertTrue(settings.audioEnabled)
+        let preset = settings.capturePreset
+        let mode = preset.renderMatchedDisplayMode(hiDPI: false)
+        XCTAssertEqual(mode.backingWidth, 1920)
+        XCTAssertEqual(mode.backingHeight, 1080)
+        XCTAssertEqual(preset.expectedFrameRate, 60)
+        XCTAssertEqual(preset.averageBitRate, 120_000_000)
+        XCTAssertEqual(preset.videoProtectionMbps, 150)
+        XCTAssertEqual(preset.maxPendingVideoPackets, 1)
+        XCTAssertEqual(preset.maxInFlightEncodeFrames, 1)
+        XCTAssertEqual(preset.maxFrameDelayCount, 0)
+    }
     func testWork5KUsesAnExtendedNative5KDisplay() {
         let settings = TBDisplayProfile.work5K.settings
 
@@ -43,31 +60,18 @@ final class TBDisplayProfileTests: XCTestCase {
         XCTAssertEqual(settings.capturePreset, .standard1440p)
         XCTAssertTrue(settings.audioEnabled)
     }
-    func testFullColorPresetsEncodeADoubledDesktop() {
-        for preset in [TBDisplayCapturePreset.fullChroma1080p60, .fullChroma1080p30] {
-            XCTAssertTrue(preset.doublesChroma)
-            XCTAssertEqual(preset.captureWidth, 1920)
-            XCTAssertEqual(preset.captureHeight, 1080)
-            XCTAssertEqual(preset.width, 3840)
-            XCTAssertEqual(preset.height, 2160)
-            XCTAssertEqual(preset.codecName, "H.264")
-        }
-        XCTAssertFalse(TBDisplayCapturePreset.legacy1080p60.doublesChroma)
-        XCTAssertEqual(TBDisplayCapturePreset.crisp2160p60.captureWidth, 3840)
-    }
-
     func testRenderMatchingUsesReceiverScaleForAllPresets() {
         for preset in TBDisplayCapturePreset.allCases {
             let standard = preset.renderMatchedDisplayMode(hiDPI: false)
-            XCTAssertEqual(standard.width, preset.captureWidth)
-            XCTAssertEqual(standard.height, preset.captureHeight)
-            XCTAssertEqual(standard.backingWidth, preset.captureWidth)
-            XCTAssertEqual(standard.backingHeight, preset.captureHeight)
+            XCTAssertEqual(standard.width, preset.width)
+            XCTAssertEqual(standard.height, preset.height)
+            XCTAssertEqual(standard.backingWidth, preset.width)
+            XCTAssertEqual(standard.backingHeight, preset.height)
             let retina = preset.renderMatchedDisplayMode(hiDPI: true)
-            XCTAssertEqual(retina.width * 2, preset.captureWidth)
-            XCTAssertEqual(retina.height * 2, preset.captureHeight)
-            XCTAssertEqual(retina.backingWidth, preset.captureWidth)
-            XCTAssertEqual(retina.backingHeight, preset.captureHeight)
+            XCTAssertEqual(retina.width * 2, preset.width)
+            XCTAssertEqual(retina.height * 2, preset.height)
+            XCTAssertEqual(retina.backingWidth, preset.width)
+            XCTAssertEqual(retina.backingHeight, preset.height)
         }
     }
 

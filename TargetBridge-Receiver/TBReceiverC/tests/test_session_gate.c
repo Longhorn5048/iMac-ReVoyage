@@ -24,6 +24,7 @@ void tb_test_post_notification(CFNotificationCenterRef center, CFNotificationNam
 #define IOPMAssertionCreateWithName tb_test_assertion_create
 #define IOPMAssertionDeclareUserActivity tb_test_user_activity
 #define IOPMAssertionRelease tb_test_assertion_release
+#define tb_receiver_host_is_sleeping tb_test_host_is_sleeping
 #define main tb_receiver_unused_main
 #include "../src/main.c"
 #undef main
@@ -32,6 +33,8 @@ void tb_test_post_notification(CFNotificationCenterRef center, CFNotificationNam
 
 static unsigned power_requests, display_signal, brightness_calls;
 static unsigned display_assertions, display_wakes;
+static int host_sleeping;
+int tb_test_host_is_sleeping(void) { return host_sleeping; }
 void tb_test_enable_screensaver(void) {}
 void tb_test_disable_screensaver(void) {}
 IOReturn tb_test_assertion_create(CFStringRef type, IOPMAssertionLevel level, CFStringRef name, IOPMAssertionID *id) {
@@ -55,13 +58,18 @@ static void drain_brightness_state(int fd, int accepted) {
     assert(strstr((char *)payload, accepted ? "\"accepted\":true" : "\"accepted\":false"));
 }
 static uint64_t notified_frame_ms;
+static uint64_t notified_connection_ms;
+static int notified_connected;
 static int notified_display_on;
+static int notified_sender_sleeping, notified_manual_off;
 void tb_test_post_notification(CFNotificationCenterRef center, CFNotificationName name,
     const void *object, CFDictionaryRef info, Boolean deliver) {
     (void)center; (void)object; (void)info; (void)deliver;
     if (CFEqual(name, CFSTR(RV_POWER_REQUEST_NOTIFICATION))) {
         power_requests++;
         notified_display_on = CFBooleanGetValue(CFDictionaryGetValue(info, CFSTR("displayOn")));
+        notified_sender_sleeping = CFBooleanGetValue(CFDictionaryGetValue(info, CFSTR("senderSleeping")));
+        notified_manual_off = CFBooleanGetValue(CFDictionaryGetValue(info, CFSTR("manualOff")));
     }
     if (CFEqual(name, CFSTR("re.voyage.display.network-inactive"))) display_signal = 0;
     if (CFEqual(name, CFSTR("re.voyage.display.network-active"))) display_signal = 1;
@@ -70,6 +78,9 @@ void tb_test_post_notification(CFNotificationCenterRef center, CFNotificationNam
         int64_t time;
         assert(CFNumberGetValue(CFDictionaryGetValue(info, CFSTR("frameMs")), kCFNumberSInt64Type, &time));
         notified_frame_ms = (uint64_t)time;
+        assert(CFNumberGetValue(CFDictionaryGetValue(info, CFSTR("connectionUpdatedMs")), kCFNumberSInt64Type, &time));
+        notified_connection_ms = (uint64_t)time;
+        notified_connected = CFBooleanGetValue(CFDictionaryGetValue(info, CFSTR("senderConnected")));
     }
 }
 
@@ -91,6 +102,23 @@ static void expect_power_ack(int fd, uint8_t type, int on, int accepted, uint64_
 }
 
 int main(void) {
+    struct app idle_probe = {0};
+    idle_probe.client_fd = -1;
+    tb_receiver_publish_display_state(&idle_probe, 1000);
+    assert(!notified_connected && notified_connection_ms == 1000);
+    idle_probe.client_fd = 5; idle_probe.session_authenticated = idle_probe.session_active = 1;
+    tb_receiver_publish_display_state(&idle_probe, 2000);
+    assert(notified_connected && !notified_frame_ms); /* Connection wakes before first frame. */
+    idle_probe.brightness_commands_only = 1;
+    tb_receiver_publish_display_state(&idle_probe, 3000);
+    assert(!notified_connected); /* A brief control-only request is not a stream. */
+    host_sleeping = 1;
+    idle_probe.have_video_frame = 0;
+    unsigned old_wakes = display_wakes, old_assertions = display_assertions;
+    note_presented_video_frame(&idle_probe, 1920, 1080);
+    tb_receiver_apply_display_intent(&idle_probe);
+    assert(!idle_probe.have_video_frame && display_wakes == old_wakes && display_assertions == old_assertions);
+    host_sleeping = 0;
     char text[8];
     extract_json_string_field(NULL, 0, "\"text\"", text, sizeof(text));
     assert(text[0] == '\0');
@@ -144,6 +172,17 @@ int main(void) {
     assert(response[3] == 33 && response[4] == TB_PKT_SESSION_AUTH_ACK);
     tb_session_auth_digest(app.settings_nonce, app.pairing_key, 1, expected);
     assert(memcmp(expected, response + 5, 32) == 0);
+    /* A rejected refinement is acknowledged, but never counts as video or
+     * wakes the display. Sender can retry after delayed decoder output. */
+    uint8_t patch[15] = {1,0,0,0,0,0,0,0,0,0,1,1,0,1,0};
+    app.hybrid_active = 1;
+    uint64_t before_received = app.received_video_frames, before_frames = app.frames;
+    unsigned before_wakes = display_wakes;
+    on_packet(TB_PKT_HYBRID_PATCH, patch, sizeof(patch), &app);
+    uint8_t patch_ack[16]; assert(read(sockets[1], patch_ack, sizeof(patch_ack)) == sizeof(patch_ack));
+    assert(patch_ack[4] == TB_PKT_HYBRID_PATCH_ACK && patch_ack[15] == 0 && !memcmp(patch_ack+5,patch+1,10));
+    assert(app.received_video_frames == before_received && app.frames == before_frames && display_wakes == before_wakes);
+    app.hybrid_active = 0;
     const char *bad_brightness[] = {"{}", "{\"level\":\"0.5\"}", "{\"level\":true}", "{\"level\":null}", "{\"level\":-0.1}", "{\"level\":1.1}", "{\"level\":NaN}", "{\"level\":0.5} trailing", "[]"};
     for (size_t i = 0; i < sizeof(bad_brightness)/sizeof(bad_brightness[0]); ++i) {
         on_packet(TB_PKT_BRIGHTNESS, (const uint8_t *)bad_brightness[i], strlen(bad_brightness[i]), &app);
@@ -234,6 +273,7 @@ int main(void) {
     on_packet(TB_PKT_SENDER_POWER, sleep, sizeof(sleep), &app);
     assert(app.sender_sleeping && !app.manual_display_off && app.session_authenticated);
     assert(app.client_fd == sockets[0] && !app.close_requested && notified_display_on == 0);
+    assert(notified_sender_sleeping && !notified_manual_off);
     unsigned wake_count = display_wakes, assertion_count = display_assertions;
     note_presented_video_frame(&app, 1920, 1080);
     assert(display_wakes == wake_count && display_assertions == assertion_count);
@@ -249,6 +289,7 @@ int main(void) {
     app.client_fd = sockets[0]; app.session_authenticated = 1;
     on_packet(TB_PKT_SENDER_POWER, wake, sizeof(wake), &app);
     assert(!app.sender_sleeping && notified_display_on == 1);
+    assert(!notified_sender_sleeping && !notified_manual_off);
     reply_power(&app, 1);
     expect_power_ack(sockets[1], TB_PKT_SENDER_POWER_ACK, 1, 1, 3);
 

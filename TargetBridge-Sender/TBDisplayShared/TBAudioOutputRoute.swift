@@ -9,10 +9,26 @@ struct TBAudioOutputRoute {
 
 enum TBiMacSpeakerPCMTransport {
     static let pull: AudioObjectPropertySelector = 0x72767364 // rvsd: CFData, never legacy raw rvsp
+    private static let pullBytes = 480 * 4 // 10 ms of stereo Int16 at 48 kHz
+
+    // One pull per tick cannot recover a missed tick. Coalesce up to 30 ms
+    // in order, stopping on a short read so we never wait for more samples.
+    static func readBatch(pullPacket: () -> Data?) -> Data? {
+        guard var batch = pullPacket(), !batch.isEmpty else { return nil }
+        if batch.count == pullBytes {
+            for _ in 1..<3 {
+                guard let next = pullPacket(), !next.isEmpty else { break }
+                batch.append(next)
+                if next.count < pullBytes { break }
+            }
+        }
+        return batch
+    }
+
     static func decode(_ packet: CFPropertyList?, pointerSize: UInt32) -> Data? {
         guard pointerSize == MemoryLayout<Unmanaged<CFPropertyList>?>.size,
               let packet, CFGetTypeID(packet) == CFDataGetTypeID(), let data = packet as? Data,
-              data.count <= 1920, data.count % 4 == 0 else { return nil }
+              data.count <= pullBytes, data.count % 4 == 0 else { return nil }
         return data
     }
 }
@@ -110,6 +126,10 @@ final class TBiMacSpeakerAudioSource: @unchecked Sendable {
     private func read() -> Data? {
         lock.lock(); defer { lock.unlock() }
         guard !stopped, device != kAudioObjectUnknown else { return nil }
+        return TBiMacSpeakerPCMTransport.readBatch(pullPacket: readPacketLocked)
+    }
+
+    private func readPacketLocked() -> Data? {
         var address = AudioObjectPropertyAddress(mSelector: TBiMacSpeakerPCMTransport.pull,
             mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
         var packet: Unmanaged<CFPropertyList>?

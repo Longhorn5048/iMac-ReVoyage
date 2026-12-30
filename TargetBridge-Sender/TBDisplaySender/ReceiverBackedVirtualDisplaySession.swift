@@ -72,7 +72,8 @@ final class ReceiverBackedVirtualDisplaySession {
         refreshRate: Double? = nil,
         modeOverride: TBVirtualDisplayModeSize? = nil,
         identity: TBVirtualDisplayIdentity,
-        receiverKey: String
+        receiverKey: String,
+        usesSRGB: Bool = false
     ) -> Bool {
         guard profile.isValid,
               modeOverride.map({ (1...16384).contains($0.width) && (1...16384).contains($0.height) }) ?? true,
@@ -108,6 +109,14 @@ final class ReceiverBackedVirtualDisplaySession {
         descriptor.serialNumber = identity.serialNumber
         descriptor.maxPixelsWide = UInt32(profile.panelWidth)
         descriptor.maxPixelsHigh = UInt32(profile.panelHeight)
+        if usesSRGB {
+            // Give color-managed Sender apps a defined SDR virtual monitor.
+            // ScreenCaptureKit converts its output to the same sRGB contract.
+            descriptor.whitePoint = NSPoint(x: 0.3127, y: 0.3290)
+            descriptor.redPrimary = NSPoint(x: 0.64, y: 0.33)
+            descriptor.greenPrimary = NSPoint(x: 0.30, y: 0.60)
+            descriptor.bluePrimary = NSPoint(x: 0.15, y: 0.06)
+        }
 
         let fallbackPPI = profile.hiDPI ? 218.0 : 110.0
         descriptor.sizeInMillimeters = CGSize(

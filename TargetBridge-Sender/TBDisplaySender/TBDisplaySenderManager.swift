@@ -78,6 +78,9 @@ final class TBDisplaySenderService: ObservableObject {
         }
     }
     @Published var showsMenuBarIcon = true
+    @Published var showingSetup = false
+    @Published private(set) var reconnectShortcutAvailable = false
+    func setReconnectShortcutAvailable(_ available: Bool) { reconnectShortcutAvailable = available }
     @Published var hidesDockIcon = UserDefaults.standard.bool(forKey: "com.revoyage.sender.hidesDockIcon.v1") {
         didSet {
             UserDefaults.standard.set(hidesDockIcon, forKey: "com.revoyage.sender.hidesDockIcon.v1")
@@ -161,6 +164,7 @@ final class TBDisplaySenderService: ObservableObject {
     private var lastClipboardChangeCount: Int = NSPasteboard.general.changeCount
     private var languageCommands: [String: TBAuthenticatedReceiverCommand] = [:]
     private var sentLanguages: [String: String] = [:]
+    private var lastReconnectAt: TimeInterval = -.infinity
     @Published private(set) var videoLinkCapacities: [String: Double] =
         UserDefaults.standard.dictionary(forKey: "com.revoyage.sender.video-link-capacities.v1") as? [String: Double] ?? [:]
     @Published private(set) var bandwidthAllocations: [String: TBBandwidthAllocation] = {
@@ -179,7 +183,7 @@ final class TBDisplaySenderService: ObservableObject {
         guard !interface.isEmpty, allocation.isValid(capacity: capacity),
               videoLinkBudgets[interface]?.videoReservations.isEmpty ?? true,
               videoLinkBudgets[interface]?.cableTester == nil,
-              TBMediaBridge.shared.state == .disconnected,
+              TBMediaBridge.shared.state == "disconnected",
               !sessions.contains(where: { $0.isConnected || $0.isStreaming }) else { return false }
         guard setVideoLinkCapacity(capacity, for: interface) else { return false }
         bandwidthAllocations[interface] = allocation
@@ -283,7 +287,7 @@ final class TBDisplaySenderService: ObservableObject {
         terminationObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { TBMediaBridge.shared.disconnect(); self?.stopAll() }
+            MainActor.assumeIsolated { TBMediaBridge.shared.pause(); self?.stopAll() }
         }
     }
 
@@ -327,6 +331,21 @@ final class TBDisplaySenderService: ObservableObject {
 
     var anyStreaming: Bool {
         sessions.contains { $0.isStreaming }
+    }
+
+    var anyRecovering: Bool { sessions.contains { $0.isRecoveringAfterSleep } }
+    var canReconnect: Bool { sessions.contains { !$0.receiverIP.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } }
+
+    func reconnectAll(force: Bool = false) {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - lastReconnectAt >= 1 else { return }
+        lastReconnectAt = now
+        receiverUpdater.cancelAutomaticResume()
+        refreshLocalInterfaces()
+        let active = sessions.filter { $0.canStopSession }
+        let targets = active.isEmpty ? sessions : active
+        if force { targets.forEach { $0.reconnectFromWindow(force: true) } }
+        else { targets.forEach { $0.reconnect(force: force) } }
     }
 
     var connectedSessionCount: Int {
@@ -397,7 +416,9 @@ final class TBDisplaySenderService: ObservableObject {
             receiverAddress: session.receiverIP.trimmingCharacters(in: .whitespacesAndNewlines),
             receiverProfileAvailable: session.receiverSupportsHEVCDecodeHint != nil,
             receiverSupportsHEVC: session.receiverSupportsHEVCDecodeHint,
-            requiresHEVC: session.capturePreset.codecName == "HEVC",
+            requiresHEVC: session.customVideo.effectiveColor == .standard &&
+                (session.customVideo.enabled && session.customVideo.codec != .automatic
+                    ? session.customVideo.codec == .hevc : session.capturePreset.codecName == "HEVC"),
             cableRate: session.cableTestResult,
             requiresSenderInputMonitoring: role == .senderMaster,
             senderInputMonitoringGranted: localInputMonitoringTrusted,
@@ -422,6 +443,7 @@ final class TBDisplaySenderService: ObservableObject {
         )
         if let previous = sessions.last {
             session.capturePreset = previous.capturePreset
+            session.customVideo = previous.customVideo
             session.captureSource = previous.captureSource
             session.transportKind = previous.transportKind
             session.audioEnabled = audioRelayAvailable && previous.audioEnabled
@@ -480,6 +502,7 @@ final class TBDisplaySenderService: ObservableObject {
         var inputBindings: [TBInputBinding]?
         var matchRenderToStream: Bool?
         var automaticQuality: Bool?
+        var customVideo: TBCustomVideoSettings?
     }
 
     private var lastPersistedData: Data?
@@ -515,7 +538,8 @@ final class TBDisplaySenderService: ObservableObject {
                 inputControlRole: session.inputControlRole.rawValue,
                 inputBindings: session.inputBindings,
                 matchRenderToStream: session.matchRenderToStream,
-                automaticQuality: session.automaticQuality
+                automaticQuality: session.automaticQuality,
+                customVideo: session.customVideo
             )
         }
         guard let data = try? JSONEncoder().encode(configs) else { return }
@@ -585,6 +609,7 @@ final class TBDisplaySenderService: ObservableObject {
             session.inputBindings = bindings
         }
         session.automaticQuality = config.automaticQuality ?? false
+        session.customVideo = (config.customVideo ?? TBCustomVideoSettings()).normalized
         session.receiverIP = config.receiverIP
         session.selectedReceiverID = config.selectedReceiverID
         session.localInterfaceIP = config.localInterfaceIP
@@ -595,11 +620,40 @@ final class TBDisplaySenderService: ObservableObject {
     }
 
     func refreshLocalInterfaces() {
+        refreshWiredInterfaces()
+        receiverDiscovery.refresh()
+    }
+
+    func refreshWiredInterfaces() {
         localInterfaces = detectLocalInterfaces()
         videoLinkNames = Array(Set(localInterfaces.map(\.name))).sorted()
-        receiverDiscovery.refresh()
         normalizeSessionInterfaces()
         objectWillChange.send()
+    }
+
+    /// Re-read interfaces on every dial: wake/DHCP can invalidate a saved IP.
+    /// Follow only the selected Receiver identity, never an arbitrary discovery.
+    func prepareConnection(for session: TBDisplaySenderSession) {
+        localInterfaces = detectLocalInterfaces()
+        videoLinkNames = Array(Set(localInterfaces.map(\.name))).sorted()
+        if let receiver = TBReceiverReconnectSelection.receiver(
+            in: discoveredReceivers, selectedID: session.selectedReceiverID,
+            identity: session.receiverIdentityHint ?? TBReceiverPairingCredential.verifiedIdentity(forReceiver: session.receiverIP),
+            address: session.receiverIP) {
+            session.receiverIP = receiver.ip(for: session.transportKind)
+            session.receiverIdentityHint = receiver.receiverID
+            session.selectedReceiverID = receiver.id
+        }
+        let links = TBWiredConnection.currentLinks()
+        let previousName = TBConnectionDiagnostics.interfaceName(forLocalIP: session.localInterfaceIP,
+            in: TBConnectionDiagnostics.currentIPv4Interfaces())
+        let sameLink = links.first { $0.name == previousName }
+        if let link = try? TBWiredConnection.select(host: session.receiverIP,
+            localIP: sameLink?.ip, links: links) {
+            session.localInterfaceIP = link.ip
+        } else if !links.contains(where: { $0.ip == session.localInterfaceIP }) {
+            session.localInterfaceIP = ""
+        }
     }
 
     func applyDiscoveredReceiver(_ receiver: TBDiscoveredReceiver, to session: TBDisplaySenderSession) {
@@ -618,6 +672,15 @@ final class TBDisplaySenderService: ObservableObject {
     func applyDisplayProfile(_ profile: TBDisplayProfile, to session: TBDisplaySenderSession) {
         guard !session.isConnected, !session.isStreaming else { return }
 
+        session.customVideo.enabled = false
+        if profile == .gigabit1080p60 {
+            session.customVideo.color = .hybrid
+            session.customVideo.codec = .h264
+            session.customVideo.bitrateMbps = 120
+            session.customVideo.maximumQP = 0
+            session.customVideo.prioritizeMotion = true
+            session.customVideo.enabled = true
+        }
         session.automaticQuality = false
         let settings = profile.settings
         session.captureSource = settings.captureSource
@@ -727,6 +790,7 @@ final class TBDisplaySenderService: ObservableObject {
         if anyConnected {
             return TBDisplaySenderL10n.multiSessionSummaryConnected(language, active: connectedSessionCount, total: sessions.count)
         }
+        if anyRecovering { return TBDisplaySenderL10n.text("sender.reconnecting", language) }
         return TBDisplaySenderStatusState.ready.text(language)
     }
 

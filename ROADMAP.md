@@ -5,7 +5,7 @@
 
 # ReVoyage 路线图
 
-更新：2026-10-02。长期理念：**Give your old iMac another voyage.** 逐步重新利用 Intel iMac 的屏幕、扬声器、摄像头、麦克风、存储、SDXC、网络与计算能力。测试版 3 加入双输入帧仲裁、旧 LCD 无信号休眠策略和设置协议 v2；测试版 4 加入显式 SMB 文件夹共享；测试版 5 加入可移动卷检测；测试版 6 把卷监视拆为独立服务，使 Sender 无需视频会话也能查看；测试版 7 增加 Sender 1080p60 H.264 低延迟预设与采集回调合并；测试版 8 增加 Receiver socket drain 内的最新解码纹理单次呈现。目标机实测和 VSync/端到端时延验证未完成。当前状态见 `HANDOFF.md`、`ARCHITECTURE.md`、`DECISIONS.md`、`docs/HardwareAcceptance.md`。
+更新：2026-10-02。长期理念：**Give your old iMac another voyage.** 逐步重新利用 Intel iMac 的屏幕、扬声器、摄像头、麦克风、存储、SDXC、网络与计算能力。测试版 3 加入双输入帧仲裁、旧 LCD 无信号休眠策略和设置协议 v2；测试版 4 加入显式 SMB 文件夹共享；测试版 5 加入可移动卷检测；测试版 6 把卷监视拆为独立服务，使 Sender 无需视频会话也能查看；测试版 7 增加 Sender 1080p60 H.264 低延迟预设与采集回调合并；测试版 8 增加 Receiver socket drain 内的最新解码纹理单次呈现。目标机实测和 VSync/端到端时延验证未完成。当前状态见 `README.md`、`ARCHITECTURE.md`、`DECISIONS.md`、`docs/HardwareAcceptance.md`。
 
 2026-10-02 电源设计更新（D-020）：**HDMI Rescue 的目标优先级是可见性和可靠性，而不是自动节能。** 正常网络允许智能节能；网络失效进入锁存 `RESCUE_LOCK`，即使 HDMI 无信号也保持 LCD Awake，网络稳定恢复 1–2 秒后才退出；明确人工 `MANUAL_DISPLAY_OFF` 可覆盖保活。锁存、连续 2 秒帧恢复、已配对人工关屏／唤回、重启亮屏与双进程断言协调已实现，并重建 Test8。健康模式自动节能／Sender display-sleep 同步、本地物理控制及真机验收待完成。
 

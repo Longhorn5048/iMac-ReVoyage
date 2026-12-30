@@ -57,6 +57,9 @@
 #define TB_PKT_FRAME            0x21
 #define TB_PKT_RAW_FRAME        0x22  /* uncompressed NV12 planes (raw passthrough) */
 #define TB_PKT_AUDIO_FRAME      0x23
+#define TB_PKT_HYBRID_FRAME     0x24
+#define TB_PKT_HYBRID_PATCH     0x25
+#define TB_PKT_HYBRID_PATCH_ACK 0x26
 #define TB_PKT_HEARTBEAT        0x30
 #define TB_PKT_TEARDOWN         0x31
 #define TB_PKT_CURSOR           0x32

@@ -155,7 +155,9 @@ class UpdaterTests(unittest.TestCase):
         self.assertTrue(info["KeepAlive"] and info["RunAtLoad"])
         self.assertTrue(Path(info["ProgramArguments"][0]).is_relative_to(self.home))
         self.assertFalse((self.base / "Sources").exists())
-        self.assertFalse(list((self.home / "Library/Application Support/TargetBridge Receiver/Updates").glob("*/")))
+        updates = self.home / "Library/Application Support/TargetBridge Receiver/Updates"
+        self.assertFalse([path for path in updates.iterdir() if path.is_dir()])
+        self.assertTrue((updates / "last-update.json").is_file())
         self.stop(); self.start()
         self.assertEqual(self.status()["requestID"], request)
         self.assertEqual(self.status()["phase"], "completed")

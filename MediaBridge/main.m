@@ -11,6 +11,7 @@
 #include <netinet/tcp.h>
 #include <poll.h>
 #include <signal.h>
+#include <stdatomic.h>
 #include <sys/stat.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -429,12 +430,21 @@ static BOOL valid_request(id object) {
     }
     return YES;
 }
+static _Atomic unsigned registryGeneration;
+static void watchMediaDevices(void) {
+    for (NSString *name in @[AVCaptureDeviceWasConnectedNotification, AVCaptureDeviceWasDisconnectedNotification]) {
+        [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil
+            usingBlock:^(NSNotification *note) { (void)note; atomic_fetch_add(&registryGeneration, 1); }];
+    }
+}
+
 static void serve(int fd, NSData *key, BOOL fixture) {
     struct timeval timeout = {.tv_sec=1};
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
     timeout.tv_sec = 0; timeout.tv_usec = 500000; setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
     int yes = 1; setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &yes, sizeof(yes)); setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &yes, sizeof(yes));
     int sendBytes = 65536; setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &sendBytes, sizeof(sendBytes));
+    unsigned observed = atomic_load(&registryGeneration);
     if (!authenticate(fd, key) || !send_direct(fd, RV_MEDIA_REGISTRY, json(registry(fixture)))) return;
     RVWriter *writer = [[RVWriter alloc] initWithFD:fd];
     if (!fixture) dispatch_async(dispatch_get_main_queue(), ^{ [privacyMenu update:writer camera:NO microphone:NO]; });
@@ -445,6 +455,11 @@ static void serve(int fd, NSData *key, BOOL fixture) {
         struct pollfd p = {.fd=fd, .events=POLLIN}; int ready = poll(&p, 1, 1000);
         if (ready < 0 && errno == EINTR) continue;
         if (ready < 0 || p.revents & (POLLHUP | POLLERR) || monotonic() - lastCommand > 8) break;
+        unsigned current = atomic_load(&registryGeneration);
+        if (!fixture && current != observed) {
+            observed = current;
+            if (![writer enqueue:RV_MEDIA_REGISTRY data:json(registry(NO))]) break;
+        }
         if (!ready) continue;
         uint8_t type = 0; NSData *data = receive_packet(fd, &type); if (!data) break; lastCommand = monotonic();
         if (type == RV_MEDIA_HEARTBEAT && data.length == 0) { [writer enqueue:RV_MEDIA_HEARTBEAT data:NSData.data]; continue; }
@@ -510,6 +525,7 @@ int main(int argc, char **argv) {
             : [NSData dataWithBytes:rv_local_wire_key() length:64];
         if (!key) { fprintf(stderr, "[media] missing private pairing key\n"); return 78; }
         signal(SIGTERM, stop_service); signal(SIGINT, stop_service); signal(SIGPIPE, SIG_IGN);
+        if (!fixture) watchMediaDevices();
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ accept_clients(key, fixture, port); });
         if (fixture) CFRunLoopRun();
         else { [NSApplication sharedApplication]; [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory]; privacyMenu=[RVPrivacyMenu new]; [NSApp run]; }

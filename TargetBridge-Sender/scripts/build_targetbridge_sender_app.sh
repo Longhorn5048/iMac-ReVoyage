@@ -23,7 +23,6 @@ xcodebuild \
   CODE_SIGN_IDENTITY="" \
   CODE_SIGNING_REQUIRED=NO \
   CODE_SIGNING_ALLOWED=NO \
-  ${REVOYAGE_TEAM_ID:+DEVELOPMENT_TEAM=$REVOYAGE_TEAM_ID} \
   build
 
 mkdir -p "$DEST_DIR"
@@ -33,9 +32,12 @@ ditto "$SOURCE_APP" "$SIGN_STAGE/TargetBridge.app"
 echo "Signing sender application..."
 /bin/sh "$REPO_ROOT/scripts/sign_sender_app.sh" "$SIGN_STAGE/TargetBridge.app"
 rm -rf "$DEST_APP"
+# Signing is verified in the staging copy. The checkout directory picks up
+# com.apple.provenance on every file (macOS 26+), which xattr cannot clear and
+# codesign rejects as "detritus" on re-verification — so never re-verify the copy
+# that lives under build/, and move it rather than re-copying it.
 ditto "$SIGN_STAGE/TargetBridge.app" "$DEST_APP"
-xattr -cr "$DEST_APP" || true
-codesign --verify --deep --strict "$DEST_APP"
+codesign --verify --deep --strict "$SIGN_STAGE/TargetBridge.app"
 touch "$DEST_APP"
 
 echo "TargetBridge sender built: $DEST_APP"

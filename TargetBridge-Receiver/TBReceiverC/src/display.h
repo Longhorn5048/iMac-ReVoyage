@@ -4,6 +4,7 @@
 #define TB_DISPLAY_H
 
 #include <stdint.h>
+#include "hybrid_tiles.h"
 #include <stddef.h>
 
 struct tb_display;
@@ -87,11 +88,9 @@ void tb_disp_begin_frame_batch(struct tb_display *d);
 /* Returns 1 only after the fresh texture was submitted to SDL presentation. */
 int tb_disp_end_frame_batch(struct tb_display *d);
 
-/* Selects the YCbCr conversion for the next uploaded frame: full-range
- * BT.601 when nonzero, otherwise video-range BT.709. */
-void tb_disp_set_full_range(struct tb_display *d, int full_range);
-
 /* Upload NV12 planes and present immediately unless a frame batch is active. */
+int tb_disp_render_rgb(struct tb_display *d, const uint8_t *pixels, int w, int h);
+
 int tb_disp_render_nv12(struct tb_display *d,
                          const uint8_t *y, int y_stride,
                          const uint8_t *uv, int uv_stride,
@@ -126,5 +125,9 @@ void tb_disp_render_status(struct tb_display *d,
                            const char *language,
                            const char *permissions);
 void tb_disp_render_connecting(struct tb_display *d);
+
+void tb_disp_reset_hybrid(struct tb_display *d);
+void tb_disp_set_hybrid_frame(struct tb_display *d, const struct tb_hybrid_frame *frame);
+int tb_disp_apply_hybrid_patch(struct tb_display *d, const uint8_t *payload, size_t length);
 
 #endif

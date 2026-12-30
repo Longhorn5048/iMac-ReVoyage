@@ -10,6 +10,8 @@ char *tb_storage_copy_removable_volumes_json(void) {
         NSArray<NSURLResourceKey> *keys = @[
             NSURLVolumeNameKey,
             NSURLVolumeUUIDStringKey,
+            NSURLVolumeIsLocalKey,
+            NSURLVolumeIsInternalKey,
             NSURLVolumeIsRemovableKey,
             NSURLVolumeIsEjectableKey
         ];
@@ -25,13 +27,19 @@ char *tb_storage_copy_removable_volumes_json(void) {
 
             BOOL removable = [values[NSURLVolumeIsRemovableKey] boolValue];
             BOOL ejectable = [values[NSURLVolumeIsEjectableKey] boolValue];
-            if (!removable && !ejectable) continue;
+            // Some USB SSDs report fixed media. Never re-export network mounts
+            // or list APFS system volumes as plug-in storage.
+            BOOL external = [values[NSURLVolumeIsInternalKey] isEqual:@NO];
+            if (![values[NSURLVolumeIsLocalKey] boolValue] ||
+                ![url.path hasPrefix:@"/Volumes/"] || (!removable && !ejectable && !external)) continue;
 
             NSString *name = values[NSURLVolumeNameKey];
             NSString *uuid = values[NSURLVolumeUUIDStringKey];
             if (![name isKindOfClass:NSString.class] || name.length == 0 || name.length > 128 ||
                 ![uuid isKindOfClass:NSString.class] || uuid.length == 0 || uuid.length > 128) continue;
 
+            if ([name lengthOfBytesUsingEncoding:NSUTF8StringEncoding] > 255 ||
+                [name containsString:@"/"] || [name isEqual:@"."] || [name isEqual:@".."]) continue;
             BOOL hasControl = NO;
             for (NSUInteger i = 0; i < name.length; i++) {
                 if ([[NSCharacterSet controlCharacterSet] characterIsMember:[name characterAtIndex:i]]) {

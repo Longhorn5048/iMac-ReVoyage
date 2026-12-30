@@ -3,17 +3,21 @@
 #include <unistd.h>
 
 static NSString *quote(NSString *text) { return [NSString stringWithFormat:@"'%@'",[text stringByReplacingOccurrencesOfString:@"'" withString:@"'\\''"]]; }
-static BOOL signedByTeam(NSString *path, NSString *team) {
+static BOOL matchesRequirement(NSString *path, NSString *text) {
     SecStaticCodeRef code=NULL; SecRequirementRef requirement=NULL;
-    NSString *text=[NSString stringWithFormat:@"anchor apple generic and certificate leaf[subject.OU] = \"%@\"",team];
     BOOL valid=SecStaticCodeCreateWithPath((__bridge CFURLRef)[NSURL fileURLWithPath:path],kSecCSDefaultFlags,&code)==errSecSuccess&&
         SecRequirementCreateWithString((__bridge CFStringRef)text,kSecCSDefaultFlags,&requirement)==errSecSuccess&&
         SecStaticCodeCheckValidity(code,kSecCSCheckAllArchitectures,requirement)==errSecSuccess;
     if(code)CFRelease(code);if(requirement)CFRelease(requirement);return valid;
 }
+static BOOL signedByTeam(NSString *path, NSString *team) {
+    NSString *text=[NSString stringWithFormat:@"anchor apple generic and certificate leaf[subject.OU] = \"%@\"",team];
+    return matchesRequirement(path,text);
+}
 int main(int argc,char **argv) {
     @autoreleasepool {
-        if(argc!=3||strcmp(argv[1],"--app")!=0)return 64;
+        BOOL check=argc==3 && strcmp(argv[1],"--check")==0;
+        if(!check && (argc!=3||strcmp(argv[1],"--app")!=0))return 64;
         NSString *app=@(argv[2]); NSDictionary *info=[NSDictionary dictionaryWithContentsOfFile:[app stringByAppendingPathComponent:@"Contents/Info.plist"]];
         NSString *team=info[@"ReVoyageSigningTeam"];
         if(!app.isAbsolutePath||![app.stringByStandardizingPath isEqual:app.stringByResolvingSymlinksInPath]||
@@ -32,6 +36,7 @@ int main(int argc,char **argv) {
             if(![destination isEqual:destination.stringByResolvingSymlinksInPath]||![existing[@"CFBundleIdentifier"] isEqual:driver[@"CFBundleIdentifier"]]||
                 !signedByTeam(destination,team))return 78;
         }
+        if(check)return 0;
         [NSApplication sharedApplication];NSAlert *alert=[NSAlert new];
         alert.messageText=@"Install iMac Microphone / 安装 iMac 虚拟麦克风";
         alert.informativeText=@"Install the signed ReVoyage audio input device. Restart macOS afterward; other audio devices and defaults are kept.\n安装已签名的 ReVoyage 音频输入设备，随后需重启 macOS。保留其它音频设备及默认选择。";
@@ -41,8 +46,16 @@ int main(int argc,char **argv) {
         // during replacement. ditto preserves the verified bundle signature.
         NSString *stage=[destination stringByAppendingString:[@".staging-" stringByAppendingString:NSUUID.UUID.UUIDString]];
         NSString *requirement=[NSString stringWithFormat:@"=identifier \"com.targetbridge.sender.microphone\" and anchor apple generic and certificate leaf[subject.OU] = \"%@\"",team];
-        NSString *command=[NSString stringWithFormat:@"umask 022; trap %@ EXIT HUP INT TERM; /bin/mkdir -p %@ && /usr/bin/ditto %@ %@ && /usr/sbin/chown -R root:wheel %@ && /bin/chmod -R go-w %@ && /usr/bin/codesign --verify --all-architectures --strict -R %@ %@ && /bin/rm -rf -- %@ && /bin/mv %@ %@",
-            quote([@"/bin/rm -rf -- " stringByAppendingString:quote(stage)]),quote(parent),quote(source),quote(stage),quote(stage),quote(stage),quote(requirement),quote(stage),quote(destination),quote(stage),quote(destination)];
+        NSString *backup=[stage stringByAppendingString:@".previous"];
+        NSString *command=[NSString stringWithFormat:
+            @"set -e; umask 022; stage=%@; dest=%@; backup=%@; "
+            @"trap '/bin/rm -rf -- \"$stage\"' EXIT; "
+            @"/bin/mkdir -p %@; /usr/bin/ditto %@ \"$stage\"; /usr/sbin/chown -R root:wheel \"$stage\"; /bin/chmod -R go-w \"$stage\"; "
+            @"/usr/bin/codesign --verify --all-architectures --strict -R %@ \"$stage\"; "
+            @"if [ -e \"$dest\" ]; then /bin/mv \"$dest\" \"$backup\"; fi; "
+            @"if /bin/mv \"$stage\" \"$dest\"; then /bin/rm -rf -- \"$backup\"; "
+            @"else if [ -e \"$backup\" ]; then /bin/mv \"$backup\" \"$dest\"; fi; exit 1; fi",
+            quote(stage),quote(destination),quote(backup),quote(parent),quote(source),quote(requirement)];
         NSString *escaped=[[command stringByReplacingOccurrencesOfString:@"\\" withString:@"\\\\"] stringByReplacingOccurrencesOfString:@"\"" withString:@"\\\""];
         NSTask *task=[NSTask new];task.executableURL=[NSURL fileURLWithPath:@"/usr/bin/osascript"];
         task.arguments=@[@"-e",[NSString stringWithFormat:@"do shell script \"%@\" with administrator privileges",escaped]];

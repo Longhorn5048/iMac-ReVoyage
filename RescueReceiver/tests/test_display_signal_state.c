@@ -1,4 +1,5 @@
 #include "../DisplaySignalState.h"
+#include "../CaptureRecovery.h"
 #include "../../TargetBridge-Shared/DisplayPower.h"
 #include <assert.h>
 #include <stdio.h>
@@ -9,6 +10,20 @@ static void frame(struct rv_display_signal_state *s, uint64_t t) {
     rv_display_signal_set_network(s, 1, t, t);
 }
 int main(void) {
+    struct rv_capture_recovery capture = {0};
+    CHECK(!rv_capture_should_restart(&capture, 106, 100, 0, 0));
+    CHECK(!rv_capture_should_restart(&capture, 129.99, 100, 0, 0));
+    CHECK(rv_capture_should_restart(&capture, 130, 100, 0, 0));
+    CHECK(!rv_capture_should_restart(&capture, 500, 100, 0, 1));
+    rv_capture_retried(&capture);
+    CHECK(!rv_capture_should_restart(&capture, 189, 130, 0, 0));
+    CHECK(rv_capture_should_restart(&capture, 190, 130, 0, 0));
+    rv_capture_retried(&capture); rv_capture_retried(&capture);
+    CHECK(rv_capture_retry_delay(&capture) == 120);
+    CHECK(!rv_capture_should_restart(&capture, 400, 200, 399, 0));
+    rv_capture_recovered(&capture);
+    CHECK(rv_capture_retry_delay(&capture) == 30);
+    CHECK(!rv_capture_should_restart(&capture, 100, 200, 0, 0));
     struct rv_display_signal_state s;
     rv_display_signal_init(&s);
     CHECK(rv_display_power_update(&s, 1000) == RV_POWER_RESCUE_LOCK);
@@ -109,6 +124,55 @@ int main(void) {
     uint8_t encoded[8];
     rv_display_power_write_id(encoded, UINT64_MAX);
     CHECK(rv_display_power_read_id(encoded) == UINT64_MAX);
-    printf("Rescue Lock / manual power / audio / cursor: %u checks passed\n", checks);
+    rv_display_signal_init(&s);
+    s.sender_sleeping = 1;
+    CHECK(rv_display_power_update(&s, 1000) == RV_POWER_SENDER_SLEEP);
+    rv_display_signal_note_hdmi_frame(&s, 1000);
+    CHECK(rv_display_power_update(&s, 1000) == RV_POWER_SENDER_SLEEP); /* A single wake glitch is not live HDMI. */
+    rv_display_signal_note_hdmi_frame(&s, 2000);
+    rv_display_signal_note_hdmi_frame(&s, 3000);
+    CHECK(rv_display_power_update(&s, 3000) == RV_POWER_RESCUE_LOCK);
+    CHECK(rv_display_power_update(&s, 5001) == RV_POWER_SENDER_SLEEP);
+    s.manual_off = 1;
+    rv_display_signal_note_hdmi_frame(&s, 6000);
+    CHECK(rv_display_power_update(&s, 6000) == RV_POWER_MANUAL_OFF);
+    s.manual_off = s.sender_sleeping = 0;
+    CHECK(rv_display_power_update(&s, 100000) == RV_POWER_RESCUE_LOCK);
+    /* Only Rescue opts in. A live connection is distinct from frame health. */
+    rv_display_signal_init(&s);
+    rv_display_power_set_idle_timeout(&s, 600000, 1000);
+    CHECK(rv_display_power_update(&s, 600999) == RV_POWER_RESCUE_LOCK);
+    CHECK(rv_display_power_update(&s, 601000) == RV_POWER_IDLE_SLEEP);
+    CHECK(rv_display_power_is_off(RV_POWER_IDLE_SLEEP));
+    rv_display_signal_set_connection(&s, 1, 601001, 601001);
+    CHECK(rv_display_power_update(&s, 601001) == RV_POWER_RESCUE_LOCK);
+    for (uint64_t t = 602000; t <= 1302000; t += 1000) {
+        rv_display_signal_set_connection(&s, 1, t, t);
+        CHECK(rv_display_power_update(&s, t) != RV_POWER_IDLE_SLEEP);
+    }
+    CHECK(rv_display_power_update(&s, 1305501) == RV_POWER_RESCUE_LOCK);
+    CHECK(rv_display_power_update(&s, 1905501) == RV_POWER_IDLE_SLEEP); /* Expired connection lease. */
+    rv_display_signal_set_connection(&s, 1, 1302000, 1905502);
+    rv_display_signal_set_connection(&s, 1, 1905504, 1905503);
+    CHECK(rv_display_power_update(&s, 1905503) == RV_POWER_IDLE_SLEEP);
+    rv_display_signal_set_network(&s, 1, 0, 1905504); /* No video in a heartbeat. */
+    CHECK(rv_display_power_update(&s, 1905504) == RV_POWER_IDLE_SLEEP);
+    rv_display_signal_note_hdmi_frame(&s, 1905505);
+    CHECK(rv_display_power_update(&s, 1905505) == RV_POWER_RESCUE_LOCK);
+    rv_display_power_set_manual_off(&s, 1);
+    rv_display_signal_set_connection(&s, 1, 1905506, 1905506);
+    CHECK(rv_display_power_update(&s, 1905506) == RV_POWER_MANUAL_OFF);
+    rv_display_power_set_manual_off(&s, 0);
+    s.sender_sleeping = 1;
+    CHECK(rv_display_power_update(&s, 1905506) == RV_POWER_SENDER_SLEEP);
+    s.sender_sleeping = 0;
+    rv_display_signal_set_connection(&s, 0, 1905507, 1905507);
+    CHECK(rv_display_power_update(&s, 2000000) == RV_POWER_RESCUE_LOCK);
+    rv_display_power_set_idle_timeout(&s, 0, 2000000);
+    CHECK(rv_display_power_update(&s, UINT64_MAX) == RV_POWER_RESCUE_LOCK);
+    rv_display_power_set_idle_timeout(&s, 60000, 2000000);
+    CHECK(rv_display_power_update(&s, 1000) == RV_POWER_RESCUE_LOCK);
+    CHECK(rv_display_power_update(&s, 61000) == RV_POWER_IDLE_SLEEP);
+    printf("Rescue Lock / idle / manual power / audio / cursor: %u checks passed\n", checks);
     return 0;
 }

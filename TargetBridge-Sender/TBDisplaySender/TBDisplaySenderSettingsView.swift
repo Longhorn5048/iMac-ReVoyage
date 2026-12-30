@@ -129,6 +129,11 @@ struct TBDisplaySenderSettingsView: View {
                             .disabled(receiverSSHCommand == nil)
                         Button(openScreenSharingTitle, action: openScreenSharing)
                             .buttonStyle(.bordered)
+                        Button(service.language == .chinese ? "浏览 iMac 共享磁盘" : "Browse iMac shares") {
+                            guard let host = validReceiverHost, let url = URL(string: "smb://\(host)/") else { return }
+                            receiverServicesFeedback = NSWorkspace.shared.open(url) ? url.absoluteString : "Could not open \(url.absoluteString)"
+                        }
+                        .buttonStyle(.bordered)
                         Button(openStorageTitle, action: openStorage)
                             .buttonStyle(.bordered)
                     }
@@ -179,9 +184,7 @@ struct TBDisplaySenderSettingsView: View {
                         .foregroundStyle(.secondary)
                 }
 
-                TBMediaSettingsView(
-                    language: service.language, sessionConnected: service.anyConnected,
-                    sessionAudioEnabled: service.sessions.contains { ($0.isConnected || $0.isStreaming) && $0.audioEnabled })
+                TBMediaSettingsView(language: service.language)
 
                 settingsSection(title: addonsTitle) {
                     Text(addonsSubtitle)

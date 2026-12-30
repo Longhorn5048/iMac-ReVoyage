@@ -41,12 +41,12 @@ class ReceiverInstallTests(unittest.TestCase):
         (app / executable).write_text("#!/bin/sh\nexit 0\n")
         (app / executable).chmod(0o755)
 
-    def run_installer(self, root=None, dry=True):
+    def run_installer(self, root=None, dry=True, timeout=15):
         environment = dict(self.environment)
         if not dry:
             environment["REVOYAGE_DRY_RUN"] = "0"
         return subprocess.run(["/bin/zsh", str(self.package / SCRIPT.name), "--test-root", str(root or self.home)],
-                              env=environment, capture_output=True, text=True, timeout=15)
+                              env=environment, capture_output=True, text=True, timeout=timeout)
 
     def test_new_package_creates_four_agents_without_service_operations(self):
         for name in ("Receiver", "Rescue", "Storage Watcher", "Media Bridge"):
@@ -94,7 +94,10 @@ class ReceiverInstallTests(unittest.TestCase):
                 if (self.home / "Applications").exists(): shutil.rmtree(self.home / "Applications")
                 if (self.home / "Library").exists(): shutil.rmtree(self.home / "Library")
                 target, agents = self.install_old()
-                old_updater = plistlib.dumps({"Label":"re.voyage.updater", "Old":True})
+                # The update service keeps its own agent across the transaction,
+                # so it must be a plist launchd could actually load.
+                old_updater = plistlib.dumps({"Label":"re.voyage.updater", "Old":True,
+                    "ProgramArguments":[str(self.home / "Applications/iMac ReVoyage/iMac ReVoyage Receiver.app/Contents/MacOS/ReVoyageReceiverUpdater")]})
                 (agents / "re.voyage.updater.plist").write_bytes(old_updater)
                 for name in ("Receiver", "Rescue", "Storage Watcher", "Media Bridge"):
                     if not (self.package / ("iMac ReVoyage " + name + ".app")).exists(): self.app(name)
@@ -103,6 +106,7 @@ class ReceiverInstallTests(unittest.TestCase):
                 state.mkdir()
                 labels = ["receiver", "rescue", "storage", "media", "updater"]
                 for label in labels: (state / ("re.voyage." + label)).touch()
+
                 # Only this fixture copy enters service branches, which are
                 # redirected to a temporary fake launchctl. Real HOME is never used.
                 copied = self.package / SCRIPT.name
@@ -117,6 +121,10 @@ command = sys.argv[1]
 if command in ("print", "bootout"):
     label = sys.argv[2].split("/")[-1]
     if command == "print": sys.exit(0 if (state / label).exists() else 1)
+    if os.environ.get("REVOYAGE_EINPROGRESS_BOOTOUT") == label and not (state / "eintr-once").exists():
+        (state / "eintr-once").touch()
+        sys.stderr.write("Boot-out failed: 36: Operation now in progress\n")
+        sys.exit(36)
     (state / label).unlink(missing_ok=True)
 else:
     plist = plistlib.loads(Path(sys.argv[3]).read_bytes())
@@ -133,10 +141,96 @@ with (state / "events.jsonl").open("a") as output: output.write(json.dumps({"com
                 self.assertEqual(result.returncode == 0, not should_fail, result.stderr)
                 self.assertTrue(all((state / ("re.voyage." + label)).exists() for label in labels))
                 events = [json.loads(line) for line in (state / "events.jsonl").read_text().splitlines()]
-                self.assertFalse(any(event["label"] == "re.voyage.updater" for event in events))
+                # The caller's job must survive the whole transaction, including
+                # a rollback, and must never be booted out or restarted.
+                self.assertEqual([event for event in events if event["label"] == "re.voyage.updater"], [])
                 if should_fail:
                     self.assertEqual((agents / "re.voyage.updater.plist").read_bytes(), old_updater)
                     self.assertTrue((target / "iMac ReVoyage Receiver.app/old").exists())
+
+    def prepare_remote_fixture(self, state_name, bootout_label=""):
+        """Previous install plus a service-capable fixture copy of the script."""
+        if (self.home / "Applications").exists(): shutil.rmtree(self.home / "Applications")
+        if (self.home / "Library").exists(): shutil.rmtree(self.home / "Library")
+        target, agents = self.install_old()
+        for name in ("Receiver", "Rescue", "Storage Watcher", "Media Bridge"):
+            if not (self.package / ("iMac ReVoyage " + name + ".app")).exists(): self.app(name)
+        self.add_updater()
+        # A running update service owned its own agent before this transaction.
+        (agents / "re.voyage.updater.plist").write_bytes(plistlib.dumps({
+            "Label": "re.voyage.updater",
+            "ProgramArguments": [str(self.home / "Applications/iMac ReVoyage/iMac ReVoyage Receiver.app/Contents/MacOS/ReVoyageReceiverUpdater")]}))
+        state = self.root / state_name
+        state.mkdir()
+        for label in ["receiver", "rescue", "storage", "media", "updater"]:
+            (state / ("re.voyage." + label)).touch()
+        copied = self.package / SCRIPT.name
+        copied.write_text(SCRIPT.read_text().replace(
+            '"${REVOYAGE_DRY_RUN:-0}" != 1', '"${REVOYAGE_FIXTURE_SERVICES:-0}" == 1').replace(
+            "REMOTE_UPDATE=0", "REMOTE_UPDATE=1"))
+        (self.fakebin / "codesign").write_text("#!/bin/sh\nexit 0\n")
+        (self.fakebin / "codesign").chmod(0o755)
+        fake = self.fakebin / "launchctl"
+        fake.write_text("#!" + sys.executable + "\n" + r'''import os, plistlib, sys
+from pathlib import Path
+state = Path(os.environ["REVOYAGE_SERVICE_STATE"])
+command = sys.argv[1]
+if command in ("print", "bootout"):
+    label = sys.argv[2].split("/")[-1]
+    if command == "print": sys.exit(0 if (state / label).exists() else 1)
+    if os.environ.get("REVOYAGE_EINPROGRESS_BOOTOUT") == label and not (state / "eintr-once").exists():
+        (state / "eintr-once").touch()
+        sys.stderr.write("Boot-out failed: 36: Operation now in progress\\n")
+        sys.exit(36)
+    (state / label).unlink(missing_ok=True)
+else:
+    label = plistlib.loads(Path(sys.argv[3]).read_bytes())["Label"]
+    if os.environ.get("REVOYAGE_BOOTSTRAP_FAILS") == label and not (state / "boot-failed-once").exists():
+        (state / "boot-failed-once").touch()
+        sys.exit(5)
+    (state / label).touch()
+''')
+        fake.chmod(0o755)
+        self.environment.update(REVOYAGE_FIXTURE_SERVICES="1", REVOYAGE_SERVICE_STATE=str(state),
+                                REVOYAGE_FAIL_RESTART="0", REVOYAGE_EINPROGRESS_BOOTOUT=bootout_label,
+                                REVOYAGE_BOOTSTRAP_FAILS="")
+        return target, agents, state
+
+    def test_transient_bootout_einprogress_is_retried_not_rolled_back(self):
+        # Catalina answered "Boot-out failed: 36: Operation now in progress".
+        # That is a state transition, not a failure: the update must wait for the
+        # job to actually leave and then continue.
+        target, agents, state = self.prepare_remote_fixture("eintr-ok", bootout_label="re.voyage.receiver")
+        result = self.run_installer()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(list((self.home / "Library/LaunchAgents").glob("*.plist"))), 5)
+        self.assertTrue((target / "iMac ReVoyage Receiver.app/Contents/MacOS/fixture").exists())
+        self.assertTrue((state / "re.voyage.updater").exists(), "update service job was disturbed")
+
+    def test_bootout_that_never_clears_still_rolls_back_completely(self):
+        # Repeated 36 replies with a failing restart must refuse the transaction
+        # and put the previous installation back instead of half-upgrading.
+        target, agents, state = self.prepare_remote_fixture("bootout-stuck",
+                                                            bootout_label="re.voyage.receiver")
+        # Force the retry loop to keep seeing a loaded job by re-creating it.
+        (self.fakebin / "launchctl").write_text("#!" + sys.executable + "\n" + r'''import os, plistlib, sys
+from pathlib import Path
+state = Path(os.environ["REVOYAGE_SERVICE_STATE"])
+command = sys.argv[1]
+label = sys.argv[2].split("/")[-1] if command in ("print", "bootout") else \
+    plistlib.loads(Path(sys.argv[3]).read_bytes())["Label"]
+if command == "print": sys.exit(0 if (state / label).exists() else 1)
+if command == "bootout":
+    sys.stderr.write("Boot-out failed: 36: Operation now in progress\\n")
+    sys.exit(36)
+(state / label).touch()
+''')
+        (self.fakebin / "launchctl").chmod(0o755)
+        # A stuck job consumes bounded retries during both stop and rollback;
+        # allow those waits to finish before checking that old files survive.
+        result = self.run_installer(timeout=40)
+        self.assertNotEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((target / "iMac ReVoyage Receiver.app/old").exists())
 
     def test_fixture_cannot_request_real_remote_installation(self):
         result = subprocess.run(["/bin/zsh", str(self.package / SCRIPT.name), "--remote-update"], env=self.environment, capture_output=True, timeout=10)
@@ -355,6 +449,10 @@ command = sys.argv[1]
 if command in ("print", "bootout"):
     label = sys.argv[2].split("/")[-1]
     if command == "print": sys.exit(0 if (state / label).exists() else 1)
+    if os.environ.get("REVOYAGE_EINPROGRESS_BOOTOUT") == label and not (state / "eintr-once").exists():
+        (state / "eintr-once").touch()
+        sys.stderr.write("Boot-out failed: 36: Operation now in progress\n")
+        sys.exit(36)
     (state / label).unlink(missing_ok=True)
     info = {"command": command, "label": label}
 else:

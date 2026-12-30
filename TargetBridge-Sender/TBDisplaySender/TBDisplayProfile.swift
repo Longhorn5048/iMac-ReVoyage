@@ -10,6 +10,7 @@ struct TBDisplayProfileSettings: Equatable {
 enum TBDisplayProfile: String, CaseIterable, Identifiable, Codable {
     case work5K
     case lowLatency
+    case gigabit1080p60
     case presentation
 
     var id: String { rawValue }
@@ -29,6 +30,13 @@ enum TBDisplayProfile: String, CaseIterable, Identifiable, Codable {
                 capturePreset: .legacy1080p60,
                 matchRenderToStream: false,
                 audioEnabled: false
+            )
+        case .gigabit1080p60:
+            return TBDisplayProfileSettings(
+                captureSource: .extendedDesktop,
+                capturePreset: .gigabit1080p60,
+                matchRenderToStream: true,
+                audioEnabled: true
             )
         case .presentation:
             return TBDisplayProfileSettings(

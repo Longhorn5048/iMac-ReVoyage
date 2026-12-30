@@ -10,9 +10,10 @@ void tb_gesture_bridge_set_active(int active);
 /* Returns 1 if the given SDL_Window's Cocoa window is on the active macOS
  * Space (or can't be determined), 0 if it is on a different Space. */
 int tb_window_on_active_space(void *sdl_window);
+void tb_window_order_out_if_visible(void *native_window);
 void tb_receiver_install_lifecycle_menu(void);
-/* Declares the receiver windows as sRGB so macOS color-matches them to the panel. */
-void tb_window_use_srgb(void);
+/* Host system sleep is independent of Sender/display sleep. */
+int tb_receiver_host_is_sleeping(void);
 
 
 /* Strict JSON numeric validation; invalid input never changes backlight. */

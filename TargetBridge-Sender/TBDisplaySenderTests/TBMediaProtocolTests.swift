@@ -64,6 +64,43 @@ final class TBMediaProtocolTests: XCTestCase {
             XCTAssertEqual(try TBMediaProtocol.drain(&buffer)?.0,.heartbeat);XCTAssertTrue(buffer.isEmpty)
         }
     }
+    func testIdleAndUnselectedDevicesNeverCapture() {
+        let none = TBMediaSelection()
+        let both = TBMediaSelection(camera: "cam", microphone: "mic")
+        XCTAssertEqual(none.requested(cameraReaders: 1, microphoneReaders: 1), none)
+        XCTAssertEqual(both.requested(cameraReaders: 0, microphoneReaders: 0), none)
+        XCTAssertEqual(both.requested(cameraReaders: -1, microphoneReaders: -1), none)
+        XCTAssertEqual(TBMediaSelection(camera: "cam").requested(cameraReaders: 0, microphoneReaders: 1), none)
+    }
+    func testLastReaderAndMixedDeviceTransitions() {
+        let both = TBMediaSelection(camera: "cam", microphone: "mic")
+        let camera = both.requested(cameraReaders: 1, microphoneReaders: 0)
+        let mic = both.requested(cameraReaders: 0, microphoneReaders: 1)
+        XCTAssertEqual(camera, TBMediaSelection(camera: "cam"))
+        XCTAssertEqual(mic, TBMediaSelection(microphone: "mic"))
+        XCTAssertEqual(both.transition(to: both, awaiting: false), .none)
+        XCTAssertEqual(both.transition(to: mic, awaiting: false), .configure)
+        XCTAssertEqual(mic.transition(to: TBMediaSelection(), awaiting: false), .configure)
+        XCTAssertEqual(camera.transition(to: both, awaiting: true), .none)
+        XCTAssertEqual(camera.transition(to: TBMediaSelection(), awaiting: true), .cancel)
+        XCTAssertEqual(both.transition(to: camera, awaiting: true), .cancel)
+    }
+    func testLongMediaStreamReleasesConsumedDataAndKeepsSplitHeader() throws {
+        let payload = Data(repeating: 7, count: 48000)
+        let packet = TBMediaProtocol.packet(.jpeg, payload)
+        var buffer = Data(packet.prefix(2))
+        for _ in 0..<100 {
+            buffer.append(packet.dropFirst(2))
+            buffer.append(packet.prefix(2))
+            XCTAssertEqual(try TBMediaProtocol.drain(&buffer)?.1, payload)
+            XCTAssertEqual(buffer.count, 2)
+            XCTAssertLessThan(buffer.startIndex, TBMediaProtocol.maxPacket)
+        }
+        buffer.append(packet.dropFirst(2))
+        XCTAssertEqual(try TBMediaProtocol.drain(&buffer)?.1, payload)
+        XCTAssertTrue(buffer.isEmpty)
+        XCTAssertEqual(buffer.startIndex, 0)
+    }
     func testFramingRejectsOversizedZeroAndUnknownPackets() {
         for bytes in [[UInt8](repeating:0,count:4),[255,255,255,255],[0,0,0,1,0x40]] {
             var data=Data(bytes);XCTAssertThrowsError(try TBMediaProtocol.drain(&data))

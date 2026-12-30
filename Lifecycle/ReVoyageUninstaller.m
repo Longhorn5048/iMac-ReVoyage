@@ -3,6 +3,7 @@
 #import <AppKit/AppKit.h>
 #import <Foundation/Foundation.h>
 #import <Security/Security.h>
+#import "../TargetBridge-Shared/ReceiverPowerSettings.h"
 #include <signal.h>
 #include <libproc.h>
 #include <unistd.h>
@@ -277,6 +278,10 @@ int main(int argc, const char **argv) {
             }
         }
         if (!test && !sender && !disableOwnedShare(home, errors)) goto finished;
+        if (!test && !sender && !RVReceiverPowerRestore()) {
+            [errors addObject:@"Could not restore iMac power settings; apps retained for retry. / iMac 电源设置恢复未完成，保留应用供重试。"];
+            goto finished;
+        }
         if (!test) {
             // Stop launchd supervision before terminating apps, so they cannot respawn.
             for (NSDictionary *entry in entries) if ([entry[@"kind"] isEqual:@"agent"]) {

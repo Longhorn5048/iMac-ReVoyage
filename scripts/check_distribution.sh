@@ -5,6 +5,10 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 TargetBridge-Shared/scripts/check_localizations.sh
 python3 scripts/tests/test_package_manifest.py
+python3 scripts/tests/test_rgb444.py
+python3 scripts/tests/test_hybrid_tiles.py
+python3 Lifecycle/tests/test_receiver_install.py
+python3 scripts/tests/test_video_policy.py
 RescueReceiver/tests/run_tests.sh
 RescueReceiver/tests/run_device_tests.sh
 RescueReceiver/tests/run_power_tests.sh

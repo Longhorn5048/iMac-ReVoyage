@@ -24,6 +24,7 @@
 #define ANNEXB_START_N 4
 
 struct tb_decoder {
+    uint64_t frame_tag;
     const AVCodec    *codec;
     enum AVCodecID    codec_id;
     AVCodecContext   *ctx;
@@ -38,13 +39,14 @@ struct tb_decoder {
     /* scratch for AVCC→Annex B conversion */
     uint8_t          *scratch;
     size_t            scratch_cap;
+    uint8_t          *software_uv;
+    size_t            software_uv_cap;
 
     tb_frame_cb       cb;
     void             *ud;
 
     int               opened;
     int               observed_hardware;
-    int               frame_full_range;
 };
 
 /* Detect available HW device type (platform-specific). */
@@ -68,13 +70,23 @@ static enum AVPixelFormat get_hw_format(AVCodecContext *ctx,
     for (const enum AVPixelFormat *p = pix_fmts; *p != -1; p++) {
         if (*p == hw_pix_fmt) return *p;
     }
-    fprintf(stderr, "[dec] no HW pix fmt available\n");
+    /* FFmpeg retries get_format without the hardware format when VT cannot
+     * initialize this stream. Refusing every software format made a healthy
+     * TCP session loop forever with no decoded frames. */
+    for (const enum AVPixelFormat *p = pix_fmts; *p != -1; p++) {
+        if (*p == AV_PIX_FMT_NV12 || *p == AV_PIX_FMT_YUV420P || *p == AV_PIX_FMT_YUVJ420P) {
+            fprintf(stderr, "[dec] hardware unavailable; software fallback format=%s\n", av_get_pix_fmt_name(*p));
+            return *p;
+        }
+    }
+    fprintf(stderr, "[dec] no supported hardware or 8-bit 4:2:0 software format\n");
     return AV_PIX_FMT_NONE;
 }
 
 struct tb_decoder *tb_dec_create(tb_frame_cb cb, void *ud) {
     struct tb_decoder *d = (struct tb_decoder *)calloc(1, sizeof(*d));
     if (!d) return NULL;
+    if (getenv("TB_RECEIVER_DECODER_DIAGNOSTICS")) av_log_set_level(AV_LOG_VERBOSE);
     d->cb       = cb;
     d->ud       = ud;
     d->observed_hardware = -1;
@@ -117,7 +129,6 @@ int tb_dec_supports_hevc_hwdecode(void) {
 }
 
 int tb_dec_observed_hardware(struct tb_decoder *d) { return d ? d->observed_hardware : -1; }
-int tb_dec_frame_full_range(struct tb_decoder *d) { return d ? d->frame_full_range : 0; }
 
 void tb_dec_reset(struct tb_decoder *d) {
     if (!d) return;
@@ -129,7 +140,7 @@ void tb_dec_reset(struct tb_decoder *d) {
     d->observed_hardware = -1;
     av_frame_unref(d->hw_frame);
     av_frame_unref(d->sw_frame);
-    /* hw_dev, hw_frame, sw_frame, pkt stay allocated for reuse. */
+    if (d->hw_dev) av_buffer_unref(&d->hw_dev); /* Do not carry stale VT devices across sessions. */
 }
 
 void tb_dec_destroy(struct tb_decoder *d) {
@@ -141,6 +152,7 @@ void tb_dec_destroy(struct tb_decoder *d) {
     if (d->pkt)      av_packet_free(&d->pkt);
     av_free(d->extradata);   /* allocated with av_malloc */
     free(d->scratch);
+    free(d->software_uv);
     free(d);
 }
 
@@ -337,6 +349,51 @@ static int avcc_to_annexb(struct tb_decoder *d,
 }
 
 int tb_dec_feed_frame(struct tb_decoder *d, const uint8_t *avcc, size_t len) {
+    return tb_dec_feed_frame_tagged(d, avcc, len, 0);
+}
+
+uint64_t tb_dec_frame_tag(const struct tb_decoder *d) { return d ? d->frame_tag : 0; }
+
+/* Convert the decoder's 8-bit planar fallback to the existing NV12 contract.
+ * Preserve padded/negative strides and normalize full-range samples to the
+ * limited-range BT.709 renderer instead of treating black video as no signal. */
+static int output_software_frame(struct tb_decoder *d, const AVFrame *out) {
+    const int w = out->width, h = out->height;
+    if ((out->format != AV_PIX_FMT_YUV420P && out->format != AV_PIX_FMT_YUVJ420P) ||
+        w <= 0 || h <= 0 || w > 8192 || h > 8192 || (w & 1) || (h & 1) ||
+        !out->data[0] || !out->data[1] || !out->data[2] ||
+        llabs((long long)out->linesize[0]) < w || llabs((long long)out->linesize[1]) < w / 2 ||
+        llabs((long long)out->linesize[2]) < w / 2) return -1;
+    const int full = out->format == AV_PIX_FMT_YUVJ420P || out->color_range == AVCOL_RANGE_JPEG;
+    size_t uv_size = (size_t)w * h / 2;
+    size_t need = uv_size + (full ? (size_t)w * h : 0);
+    if (d->software_uv_cap < need) {
+        uint8_t *buffer = realloc(d->software_uv, need);
+        if (!buffer) return -1;
+        d->software_uv = buffer; d->software_uv_cap = need;
+    }
+    const uint8_t *y = out->data[0]; int y_stride = out->linesize[0];
+    if (full) {
+        uint8_t *limited_y = d->software_uv + uv_size;
+        for (int row = 0; row < h; row++)
+            for (int col = 0; col < w; col++)
+                limited_y[(size_t)row * w + col] = 16 + (out->data[0][(ptrdiff_t)row * y_stride + col] * 219 + 127) / 255;
+        y = limited_y; y_stride = w;
+    }
+    for (int row = 0; row < h / 2; row++) {
+        const uint8_t *u = out->data[1] + (ptrdiff_t)row * out->linesize[1];
+        const uint8_t *v = out->data[2] + (ptrdiff_t)row * out->linesize[2];
+        uint8_t *uv = d->software_uv + (size_t)row * w;
+        for (int col = 0; col < w / 2; col++) {
+            uv[col * 2] = full ? 16 + (u[col] * 224 + 127) / 255 : u[col];
+            uv[col * 2 + 1] = full ? 16 + (v[col] * 224 + 127) / 255 : v[col];
+        }
+    }
+    d->cb(y, y_stride, d->software_uv, w, w, h, d->ud);
+    return 0;
+}
+
+int tb_dec_feed_frame_tagged(struct tb_decoder *d, const uint8_t *avcc, size_t len, uint64_t tag) {
     if (!d->opened) return -1;
 
     uint8_t *anb = NULL;
@@ -345,6 +402,7 @@ int tb_dec_feed_frame(struct tb_decoder *d, const uint8_t *avcc, size_t len) {
 
     d->pkt->data = anb;
     d->pkt->size = (int)anb_len;
+    d->pkt->pts = d->pkt->dts = tag ? (int64_t)tag : AV_NOPTS_VALUE;
 
     int r = avcodec_send_packet(d->ctx, d->pkt);
     if (r < 0 && r != AVERROR(EAGAIN)) {
@@ -357,13 +415,8 @@ int tb_dec_feed_frame(struct tb_decoder *d, const uint8_t *avcc, size_t len) {
         if (r == AVERROR(EAGAIN) || r == AVERROR_EOF) return 0;
         if (r < 0) { fprintf(stderr, "[dec] recv_frame=%d\n", r); return -1; }
 
+        d->frame_tag = d->hw_frame->pts != AV_NOPTS_VALUE && d->hw_frame->pts > 0 ? (uint64_t)d->hw_frame->pts : 0;
         d->observed_hardware = d->hw_frame->format == hw_pix_fmt;
-        int full_range = d->hw_frame->color_range == AVCOL_RANGE_JPEG;
-        if (full_range != d->frame_full_range) {
-            fprintf(stderr, "[dec] stream color range=%s matrix=%d\n",
-                    full_range ? "full" : "video", (int)d->hw_frame->colorspace);
-        }
-        d->frame_full_range = full_range;
 #if defined(__APPLE__)
         /* Zero-copy fast path: VideoToolbox decoded frames carry a
          * CVPixelBufferRef in data[3]. Locking its base address gives direct
@@ -399,12 +452,11 @@ int tb_dec_feed_frame(struct tb_decoder *d, const uint8_t *avcc, size_t len) {
             out = d->sw_frame;
         }
 
-        if (out->format != AV_PIX_FMT_NV12) {
-            fprintf(stderr, "[dec] unexpected pix fmt %d\n", out->format);
-        } else {
-            d->cb(out->data[0], out->linesize[0],
-                  out->data[1], out->linesize[1],
-                  out->width,   out->height, d->ud);
+        if (out->format == AV_PIX_FMT_NV12) {
+            d->cb(out->data[0], out->linesize[0], out->data[1], out->linesize[1], out->width, out->height, d->ud);
+        } else if (output_software_frame(d, out) < 0) {
+            av_frame_unref(d->hw_frame);
+            return -1;
         }
         av_frame_unref(d->sw_frame);
         av_frame_unref(d->hw_frame);
